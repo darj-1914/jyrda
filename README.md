@@ -1,0 +1,2 @@
+# jyrda
+jyrda - finantial
