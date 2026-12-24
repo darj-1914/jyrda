@@ -126,6 +126,37 @@ const ACCOUNT_CATEGORIES: Record<string, string> = {
 
 const EXPENSE_ACCOUNT_NAMES = Object.keys(ACCOUNT_DUE_DAYS);
 
+const PAST_ACCOUNT_DUE_DAYS: Record<string, number | null> = {
+  "CC - Platinum Itau": 8,
+  "CC - Black Uniclass": 8,
+  "CC - C6": 10,
+  "CC - Black Personalite": 8,
+  "Plano de Celular - TIM": 7,
+  "Internet": 11,
+  "CC - Nubank": 8,
+  "Personal": 1,
+  "Aulas de Inglês": 31,
+  "Apartamento": 25,
+  "Gasto de Casa": 25,
+};
+
+const PAST_ACCOUNT_CATEGORIES: Record<string, string> = {
+  "CC - Platinum Itau": "Cartões",
+  "CC - Black Uniclass": "Cartões",
+  "CC - C6": "Cartões",
+  "CC - Black Personalite": "Cartões",
+  "Plano de Celular - TIM": "Telecom & Internet",
+  "Internet": "Telecom & Internet",
+  "CC - Nubank": "Cartões",
+  "Personal": "Academia & Bem-estar",
+  "Aulas de Inglês": "Educação & Desenvolvimento",
+  "Apartamento": "Moradia",
+  "Gasto de Casa": "Moradia",
+};
+
+const PAST_ACCOUNT_NAMES = Object.keys(PAST_ACCOUNT_DUE_DAYS);
+const PAST_SALARY = 28960;
+
 function buildMonth(
   year: number,
   month: number,
@@ -167,6 +198,44 @@ function buildMonth(
   return entries;
 }
 
+function buildPastMonth(year: number, month: number, expenses: number[]): SeedEntry[] {
+  const entries: SeedEntry[] = PAST_ACCOUNT_NAMES.map((name, index): SeedEntry => ({
+    year,
+    month,
+    kind: "despesa",
+    name,
+    amount: expenses[index] ?? 0,
+    due_day: PAST_ACCOUNT_DUE_DAYS[name],
+    category: PAST_ACCOUNT_CATEGORIES[name],
+  }));
+
+  entries.unshift({
+    year,
+    month,
+    kind: "receita",
+    name: "Salário Fixo",
+    amount: PAST_SALARY,
+    due_day: 5,
+    category: "Receita",
+  });
+
+  return entries;
+}
+
+function buildEarly2026(): SeedEntry[] {
+  const months: Array<{ month: number; expenses: number[] }> = [
+    { month: 1, expenses: [265.56, 337.1, 6613.69, 7020.87, 95, 120, 32, 560, 675, 3550, 5000] },
+    { month: 2, expenses: [0, 337.1, 2281.14, 1000, 95, 120, 32, 560, 675, 3600, 5000] },
+    { month: 3, expenses: [0, 337.1, 1791.41, 550, 95, 120, 32, 560, 675, 3650, 5000] },
+    { month: 4, expenses: [0, 218.02, 453.02, 68, 95, 120, 32, 560, 675, 3700, 5000] },
+    { month: 5, expenses: [0, 218.02, 308.28, 68, 95, 120, 0, 560, 675, 3750, 5000] },
+    { month: 6, expenses: [0, 0, 308.28, 68, 95, 120, 0, 560, 675, 3800, 5000] },
+    { month: 7, expenses: [0, 0, 308.28, 252, 95, 120, 0, 560, 675, 3850, 5000] },
+  ];
+
+  return months.flatMap((item) => buildPastMonth(2026, item.month, item.expenses));
+}
+
 function build2026(): SeedEntry[] {
   const months: Array<{ month: number; salary: number; expenses: number[] }> = [
     { month: 8, salary: 30000, expenses: [8000, 0, 308.28, 129.9, 95, 120, 600, 120, 690.84, 90000, 7000, 3000] },
@@ -200,4 +269,4 @@ function build2027(): SeedEntry[] {
   return entries;
 }
 
-export const SEED_ENTRIES: SeedEntry[] = [...build2026(), ...build2027()];
+export const SEED_ENTRIES: SeedEntry[] = [...buildEarly2026(), ...build2026(), ...build2027()];
