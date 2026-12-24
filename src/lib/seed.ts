@@ -133,7 +133,7 @@ function buildMonth(
   expenses: number[],
   exclude: string[] = [],
 ): SeedEntry[] {
-  const entries: SeedEntry[] = EXPENSE_ACCOUNT_NAMES.map((name, index) => ({
+  const entries: SeedEntry[] = EXPENSE_ACCOUNT_NAMES.map((name, index): SeedEntry => ({
     year,
     month,
     kind: "despesa",
