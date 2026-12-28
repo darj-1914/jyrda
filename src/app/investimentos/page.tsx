@@ -45,9 +45,11 @@ import {
 import {
   IconBriefcase,
   IconChart,
+  IconChevronRight,
   IconList,
   IconPencil,
   IconPlus,
+  IconSearch,
   IconTrash,
   IconTrendingUp,
   IconX,
@@ -89,6 +91,12 @@ const VIEWS: Array<{ id: ViewMode; label: string; icon: typeof IconList }> = [
 ];
 
 const RATE_OPTIONS = ["4", "6", "8", "10", "12"];
+
+const PROFIT_FILTERS: Array<{ id: "all" | "gain" | "loss"; label: string }> = [
+  { id: "all", label: "Todos" },
+  { id: "gain", label: "Em alta" },
+  { id: "loss", label: "Em baixa" },
+];
 
 interface Position {
   investment: Investment;
@@ -181,6 +189,10 @@ export default function InvestimentosPage() {
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [rate, setRate] = useState("8");
+  const [search, setSearch] = useState("");
+  const [institutionFilter, setInstitutionFilter] = useState<string | null>(null);
+  const [profitFilter, setProfitFilter] = useState<"all" | "gain" | "loss">("all");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   const snapshotRef = useRef<string>("");
 
@@ -293,9 +305,57 @@ export default function InvestimentosPage() {
 
   const classOptions = byClass.map((group) => group.name);
 
-  const visibleGroups = classFilter
-    ? byClass.filter((group) => group.name === classFilter)
-    : byClass;
+  const institutionOptions = useMemo(() => {
+    const set = new Set<string>();
+    positions.forEach((position) => {
+      set.add(position.investment.institution || "Sem instituição");
+    });
+    return [...set].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [positions]);
+
+  const filteredPositions = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return positions.filter((position) => {
+      const item = position.investment;
+      if (classFilter && item.asset_class !== classFilter) return false;
+      if (institutionFilter && (item.institution || "Sem instituição") !== institutionFilter) {
+        return false;
+      }
+      if (profitFilter === "gain" && !(position.profitPct !== null && position.profitPct > 0)) {
+        return false;
+      }
+      if (profitFilter === "loss" && !(position.profitPct !== null && position.profitPct < 0)) {
+        return false;
+      }
+      if (term) {
+        const haystack = `${item.name} ${item.symbol} ${item.institution ?? ""}`.toLowerCase();
+        if (!haystack.includes(term)) return false;
+      }
+      return true;
+    });
+  }, [positions, search, classFilter, institutionFilter, profitFilter]);
+
+  const filteredGroups = useMemo(() => {
+    const map = new Map<string, Position[]>();
+    filteredPositions.forEach((position) => {
+      const list = map.get(position.investment.asset_class) ?? [];
+      list.push(position);
+      map.set(position.investment.asset_class, list);
+    });
+    return [...map.entries()]
+      .map(([className, items]) => ({
+        name: className,
+        items: items.sort((a, b) => b.value - a.value),
+        value: items.reduce((sum, item) => sum + item.value, 0),
+      }))
+      .sort((a, b) => b.value - a.value);
+  }, [filteredPositions]);
+
+  const hasActiveFilter =
+    Boolean(classFilter) ||
+    Boolean(institutionFilter) ||
+    profitFilter !== "all" ||
+    search.trim().length > 0;
 
   const classBreakdown = byClass.map((group) => ({
     name: group.name,
@@ -334,6 +394,52 @@ export default function InvestimentosPage() {
     .slice(0, 5);
 
   const targetWeight = byClass.length > 0 ? 100 / byClass.length : 0;
+
+  const metrics = useMemo(() => {
+    const share = (classes: string[]) =>
+      positions
+        .filter((item) => classes.includes(item.investment.asset_class))
+        .reduce((sum, item) => sum + item.value, 0);
+
+    const fixed = share(["Renda Fixa", "Tesouro Direto", "Previdência"]);
+    const variable = share(["Ação", "FII", "ETF", "Fundo"]);
+    const crypto = share(["Cripto"]);
+    const pct = (value: number) => (totalValue > 0 ? (value / totalValue) * 100 : 0);
+
+    const sorted = [...positions].sort((a, b) => b.value - a.value);
+    const top3 = sorted.slice(0, 3).reduce((sum, item) => sum + item.value, 0);
+    const hhi = positions.reduce((sum, item) => sum + Math.pow(pct(item.value), 2), 0);
+
+    const exposure = new Map<string, number>();
+    positions.forEach((item) => {
+      const key = item.investment.institution || "Sem instituição";
+      exposure.set(key, (exposure.get(key) ?? 0) + item.value);
+    });
+    const topInstitution = [...exposure.entries()].sort((a, b) => b[1] - a[1])[0] ?? null;
+
+    let score = 0;
+    score += Math.min(byClass.length, 5) * 12;
+    score += hhi < 1500 ? 25 : hhi < 2500 ? 15 : 5;
+    score += pct(fixed) > 0 && pct(variable) > 0 ? 25 : 0;
+    score += exposure.size >= 2 ? 15 : 0;
+
+    return {
+      fixedPct: pct(fixed),
+      variablePct: pct(variable),
+      cryptoPct: pct(crypto),
+      top3Pct: pct(top3),
+      hhi: Math.round(hhi),
+      avgTicket: positions.length > 0 ? totalValue / positions.length : 0,
+      institutionsCount: exposure.size,
+      topInstitution,
+      gainers: ratedPositions.filter((item) => item.profitPct > 0).length,
+      losers: ratedPositions.filter((item) => item.profitPct < 0).length,
+      dayUp: quotedPositions.filter((item) => item.dayChangePct > 0).length,
+      dayDown: quotedPositions.filter((item) => item.dayChangePct < 0).length,
+      diversificationScore: Math.min(100, Math.round(score)),
+    };
+  }, [positions, totalValue, byClass.length, ratedPositions, quotedPositions]);
+
   const idealRate = (parseNumber(rate) || 0) / 100;
   const horizons = [1, 5, 10];
 
@@ -443,14 +549,24 @@ export default function InvestimentosPage() {
             {quotesLoading ? " · atualizando..." : ""}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setRefreshKey((value) => value + 1)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
-        >
-          <IconTrendingUp width={15} height={15} />
-          Atualizar
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setRefreshKey((value) => value + 1)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
+          >
+            <IconTrendingUp width={15} height={15} />
+            Atualizar
+          </button>
+          <button
+            type="button"
+            onClick={() => openForm()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-800"
+          >
+            <IconPlus width={15} height={15} />
+            Novo
+          </button>
+        </div>
       </div>
 
       <Card className="grid grid-cols-2 gap-2 p-3">
@@ -565,58 +681,145 @@ export default function InvestimentosPage() {
             </Card>
           ) : null}
 
-          {classOptions.length > 1 ? (
+          <Card className="flex flex-col gap-2.5 p-3">
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
+                <IconSearch width={15} height={15} />
+              </span>
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Buscar por ativo, código ou instituição"
+                className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-slate-400"
+              />
+            </div>
+
             <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setClassFilter(null)}
-                className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
-                  classFilter === null
-                    ? "border-slate-900 bg-slate-900 text-white"
-                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                }`}
-              >
-                Tudo
-              </button>
-              {classOptions.map((className) => {
-                const active = classFilter === className;
+              {PROFIT_FILTERS.map((option) => {
+                const active = profitFilter === option.id;
                 return (
                   <button
-                    key={className}
+                    key={option.id}
                     type="button"
-                    onClick={() => setClassFilter(active ? null : className)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                    onClick={() => setProfitFilter(option.id)}
+                    className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
                       active
                         ? "border-slate-900 bg-slate-900 text-white"
                         : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                     }`}
                   >
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: CLASS_COLORS[className] ?? FALLBACK_COLOR }}
-                    />
-                    {className}
+                    {option.label}
                   </button>
                 );
               })}
+              {hasActiveFilter ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setClassFilter(null);
+                    setInstitutionFilter(null);
+                    setProfitFilter("all");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-500 transition hover:bg-slate-50"
+                >
+                  <IconX width={13} height={13} />
+                  Limpar
+                </button>
+              ) : null}
             </div>
+
+            {classOptions.length > 1 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {classOptions.map((className) => {
+                  const active = classFilter === className;
+                  return (
+                    <button
+                      key={className}
+                      type="button"
+                      onClick={() => setClassFilter(active ? null : className)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                        active
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: CLASS_COLORS[className] ?? FALLBACK_COLOR }}
+                      />
+                      {className}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {institutionOptions.length > 1 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {institutionOptions.map((institutionName) => {
+                  const active = institutionFilter === institutionName;
+                  return (
+                    <button
+                      key={institutionName}
+                      type="button"
+                      onClick={() => setInstitutionFilter(active ? null : institutionName)}
+                      className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                        active
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                      }`}
+                    >
+                      {institutionName}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </Card>
+
+          {filteredGroups.length === 0 ? (
+            <Card>
+              <EmptyState message="Nenhum ativo encontrado com os filtros atuais." />
+            </Card>
           ) : null}
 
-          {visibleGroups.map((group) => {
+          {filteredGroups.map((group) => {
             const weight = totalValue > 0 ? (group.value / totalValue) * 100 : 0;
+            const isCollapsed = collapsed[group.name] ?? false;
             return (
               <Card key={group.name}>
-                <SectionHeader
-                  title={group.name}
-                  subtitle={`${group.items.length} ativos · ${weight.toFixed(0)}% da carteira`}
-                  action={
-                    <div className="text-right">
-                      <p className="text-[11px] uppercase tracking-wide text-slate-400">Valor</p>
-                      <p className="text-sm font-semibold text-slate-900">{formatBRL(group.value)}</p>
-                    </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsed((prev) => ({ ...prev, [group.name]: !isCollapsed }))
                   }
-                />
-                <div className="flex flex-col divide-y divide-slate-100 px-4 pb-3">
+                  className="flex w-full items-center gap-1.5 text-left"
+                >
+                  <span
+                    className={`mt-0.5 shrink-0 text-slate-400 transition-transform ${
+                      isCollapsed ? "" : "rotate-90"
+                    }`}
+                  >
+                    <IconChevronRight width={16} height={16} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <SectionHeader
+                      title={group.name}
+                      subtitle={`${group.items.length} ativos · ${weight.toFixed(0)}% da carteira`}
+                      action={
+                        <div className="text-right">
+                          <p className="text-[11px] uppercase tracking-wide text-slate-400">Valor</p>
+                          <p className="text-sm font-semibold text-slate-900">
+                            {formatBRL(group.value)}
+                          </p>
+                        </div>
+                      }
+                    />
+                  </span>
+                </button>
+                {isCollapsed ? null : (
+                  <div className="flex flex-col divide-y divide-slate-100 px-4 pb-3">
                   {group.items.map((position) => {
                     const item = position.investment;
                     const pct = position.profitPct;
@@ -679,7 +882,8 @@ export default function InvestimentosPage() {
                       </div>
                     );
                   })}
-                </div>
+                  </div>
+                )}
               </Card>
             );
           })}
@@ -710,6 +914,28 @@ export default function InvestimentosPage() {
               <InsightRow
                 label="Pior ativo"
                 value={worst ? `${worst.investment.name} · ${worst.profitPct >= 0 ? "+" : ""}${worst.profitPct.toFixed(1)}%` : "—"}
+              />
+              <InsightRow
+                label="Score de diversificação"
+                value={`${metrics.diversificationScore}/100${
+                  metrics.diversificationScore >= 70
+                    ? " · bem diversificado"
+                    : metrics.diversificationScore >= 45
+                      ? " · razoável"
+                      : " · concentrado"
+                }`}
+              />
+              <InsightRow
+                label="Renda fixa vs variável"
+                value={`${metrics.fixedPct.toFixed(0)}% / ${metrics.variablePct.toFixed(0)}%`}
+              />
+              <InsightRow
+                label="Ativos no lucro / prejuízo"
+                value={`${metrics.gainers} / ${metrics.losers}`}
+              />
+              <InsightRow
+                label="Ticket médio por ativo"
+                value={formatBRL(metrics.avgTicket)}
               />
             </div>
           </Card>
@@ -836,6 +1062,45 @@ export default function InvestimentosPage() {
                 Reforce as classes marcadas como &quot;abaixo do equilíbrio&quot; nos próximos aportes
                 para diluir a concentração atual.
               </Recommendation>
+              {metrics.top3Pct > 60 ? (
+                <Recommendation>
+                  Suas 3 maiores posições somam {metrics.top3Pct.toFixed(0)}% da carteira. Tente
+                  reduzir para menos de 50% para diminuir a dependência de poucos ativos.
+                </Recommendation>
+              ) : null}
+              {metrics.topInstitution && metrics.institutionsCount > 1 ? (
+                (metrics.topInstitution[1] / (totalValue || 1)) * 100 > 60 ? (
+                  <Recommendation>
+                    {metrics.topInstitution[0]} concentra{" "}
+                    {((metrics.topInstitution[1] / (totalValue || 1)) * 100).toFixed(0)}% do seu
+                    patrimônio. Dividir entre instituições reduz o risco de contraparte.
+                  </Recommendation>
+                ) : null
+              ) : null}
+              {metrics.cryptoPct > 15 ? (
+                <Recommendation>
+                  Cripto representa {metrics.cryptoPct.toFixed(0)}% da carteira. É uma classe de alta
+                  volatilidade — muitos investidores mantêm entre 1% e 10%.
+                </Recommendation>
+              ) : null}
+              {metrics.fixedPct < 20 ? (
+                <Recommendation>
+                  Sua renda fixa está em {metrics.fixedPct.toFixed(0)}%. Uma parcela em renda fixa
+                  ajuda a equilibrar a volatilidade da parte variável da carteira.
+                </Recommendation>
+              ) : null}
+              {metrics.dayDown > metrics.dayUp && metrics.dayDown > 0 ? (
+                <Recommendation>
+                  Hoje {metrics.dayDown} ativo(s) caem contra {metrics.dayUp} em alta. Quedas de curto
+                  prazo costumam ser ruído — revise apenas se o fundamento mudou.
+                </Recommendation>
+              ) : null}
+              {metrics.losers > metrics.gainers && metrics.losers > 0 ? (
+                <Recommendation>
+                  {metrics.losers} ativo(s) estão abaixo do preço médio. Avalie se é um bom ponto de
+                  entrada ou se a tese mudou antes de decidir.
+                </Recommendation>
+              ) : null}
             </div>
           </Card>
 
