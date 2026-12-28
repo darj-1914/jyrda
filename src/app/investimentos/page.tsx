@@ -167,6 +167,77 @@ interface Mover {
   dayChangePct: number;
 }
 
+interface Holding {
+  key: string;
+  name: string;
+  symbol: string | null;
+  assetClass: string;
+  positions: Position[];
+  quantity: number;
+  value: number;
+  cost: number;
+  costKnown: boolean;
+  profit: number | null;
+  profitPct: number | null;
+  dayChange: number;
+  hasQuote: boolean;
+}
+
+function buildHoldings(positions: Position[]): Holding[] {
+  const map = new Map<string, Holding>();
+
+  positions.forEach((position) => {
+    const item = position.investment;
+    const key = item.symbol
+      ? item.symbol.toUpperCase()
+      : `${item.asset_class}::${item.name}`.toLowerCase();
+    const existing = map.get(key);
+
+    if (existing) {
+      existing.positions.push(position);
+      existing.quantity += Number(item.quantity) || 0;
+      existing.value += position.value;
+      existing.dayChange += position.dayChange;
+      existing.hasQuote = existing.hasQuote || position.hasQuote;
+
+      if (position.costKnown) {
+        existing.cost += position.cost;
+        existing.costKnown = true;
+        existing.profit = (existing.profit ?? 0) + (position.profit ?? 0);
+      }
+
+      return;
+    }
+
+    map.set(key, {
+      key,
+      name: item.name,
+      symbol: item.symbol || null,
+      assetClass: item.asset_class,
+      positions: [position],
+      quantity: Number(item.quantity) || 0,
+      value: position.value,
+      cost: position.costKnown ? position.cost : 0,
+      costKnown: position.costKnown,
+      profit: position.costKnown ? position.profit : null,
+      profitPct: null,
+      dayChange: position.dayChange,
+      hasQuote: position.hasQuote,
+    });
+  });
+
+  return [...map.values()]
+    .map((holding) => ({
+      ...holding,
+      positions: [...holding.positions].sort((a, b) => b.value - a.value),
+      profitPct:
+        holding.costKnown && holding.cost > 0
+          ? ((holding.profit ?? 0) / holding.cost) * 100
+          : null,
+    }))
+    .sort((a, b) => b.value - a.value);
+}
+
 function buildMovers(positions: Position[]): Mover[] {
   const map = new Map<string, Mover>();
 
@@ -369,21 +440,28 @@ export default function InvestimentosPage() {
     });
   }, [positions, search, classFilter, institutionFilter, profitFilter]);
 
+  const holdings = useMemo(() => buildHoldings(positions), [positions]);
+
+  const filteredHoldings = useMemo(
+    () => buildHoldings(filteredPositions),
+    [filteredPositions],
+  );
+
   const filteredGroups = useMemo(() => {
-    const map = new Map<string, Position[]>();
-    filteredPositions.forEach((position) => {
-      const list = map.get(position.investment.asset_class) ?? [];
-      list.push(position);
-      map.set(position.investment.asset_class, list);
+    const map = new Map<string, Holding[]>();
+    filteredHoldings.forEach((holding) => {
+      const list = map.get(holding.assetClass) ?? [];
+      list.push(holding);
+      map.set(holding.assetClass, list);
     });
     return [...map.entries()]
       .map(([className, items]) => ({
         name: className,
-        items: items.sort((a, b) => b.value - a.value),
+        items,
         value: items.reduce((sum, item) => sum + item.value, 0),
       }))
       .sort((a, b) => b.value - a.value);
-  }, [filteredPositions]);
+  }, [filteredHoldings]);
 
   const hasActiveFilter =
     Boolean(classFilter) ||
@@ -592,7 +670,7 @@ export default function InvestimentosPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900">Investimentos</h1>
           <p className="text-xs text-slate-500">
-            {positions.length} ativos
+            {holdings.length} ativos
             {updatedLabel ? ` · cotações ${updatedLabel}` : ""}
             {quotesLoading ? " · atualizando..." : ""}
           </p>
@@ -887,65 +965,119 @@ export default function InvestimentosPage() {
                 </button>
                 {isCollapsed ? null : (
                   <div className="flex flex-col divide-y divide-slate-100 px-4 pb-3">
-                  {group.items.map((position) => {
-                    const item = position.investment;
-                    const pct = position.profitPct;
+                  {group.items.map((holding) => {
+                    const pct = holding.profitPct;
                     const tone =
                       pct === null
                         ? "text-slate-400"
                         : pct >= 0
                           ? "text-emerald-600"
                           : "text-rose-600";
+                    const single = holding.positions.length === 1;
+                    const solePosition = holding.positions[0];
                     return (
-                      <div key={item.id} className="flex items-center gap-3 py-2.5">
-                        <span
-                          className="h-9 w-1.5 rounded-full"
-                          style={{
-                            backgroundColor: CLASS_COLORS[item.asset_class] ?? FALLBACK_COLOR,
-                          }}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-slate-800">
-                            {item.name}
-                            {item.symbol ? (
-                              <span className="ml-1.5 text-[11px] font-normal text-slate-400">
-                                {item.symbol}
-                              </span>
-                            ) : null}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {formatNumber(item.quantity)} ×{" "}
-                            {Number(item.avg_price) ? formatBRL(Number(item.avg_price)) : "—"}
-                            {item.institution ? ` · ${item.institution}` : ""}
-                            {item.symbol && !position.hasQuote ? " · sem cotação" : ""}
-                          </p>
+                      <div key={holding.key} className="py-2.5">
+                        <div className="flex items-center gap-3">
+                          <span
+                            className="h-9 w-1.5 rounded-full"
+                            style={{
+                              backgroundColor: CLASS_COLORS[holding.assetClass] ?? FALLBACK_COLOR,
+                            }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-slate-800">
+                              {holding.name}
+                              {holding.symbol ? (
+                                <span className="ml-1.5 text-[11px] font-normal text-slate-400">
+                                  {holding.symbol}
+                                </span>
+                              ) : null}
+                            </p>
+                            <p className="text-[11px] text-slate-400">
+                              {single ? (
+                                <>
+                                  {formatNumber(solePosition.investment.quantity)} ×{" "}
+                                  {Number(solePosition.investment.avg_price)
+                                    ? formatBRL(Number(solePosition.investment.avg_price))
+                                    : "—"}
+                                  {solePosition.investment.institution
+                                    ? ` · ${solePosition.investment.institution}`
+                                    : ""}
+                                  {holding.symbol && !holding.hasQuote ? " · sem cotação" : ""}
+                                </>
+                              ) : (
+                                <>
+                                  {formatNumber(holding.quantity)} cotas ·{" "}
+                                  {holding.positions.length} corretoras
+                                </>
+                              )}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-sm font-semibold text-slate-900">
+                              {formatBRL(holding.value)}
+                            </p>
+                            <p className={`text-[11px] font-medium ${tone}`}>
+                              {pct === null
+                                ? "custo não informado"
+                                : `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`}
+                            </p>
+                          </div>
+                          {single ? (
+                            <div className="flex flex-col">
+                              <button
+                                type="button"
+                                onClick={() => openForm(solePosition.investment)}
+                                className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-600"
+                              >
+                                <IconPencil width={15} height={15} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(solePosition.investment.id)}
+                                className="rounded-lg p-1.5 text-slate-300 transition hover:bg-rose-50 hover:text-rose-500"
+                              >
+                                <IconTrash width={15} height={15} />
+                              </button>
+                            </div>
+                          ) : null}
                         </div>
-                        <div className="text-right">
-                          <p className="text-sm font-semibold text-slate-900">
-                            {formatBRL(position.value)}
-                          </p>
-                          <p className={`text-[11px] font-medium ${tone}`}>
-                            {pct === null
-                              ? "custo não informado"
-                              : `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`}
-                          </p>
-                        </div>
-                        <div className="flex flex-col">
-                          <button
-                            type="button"
-                            onClick={() => openForm(item)}
-                            className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-600"
-                          >
-                            <IconPencil width={15} height={15} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(item.id)}
-                            className="rounded-lg p-1.5 text-slate-300 transition hover:bg-rose-50 hover:text-rose-500"
-                          >
-                            <IconTrash width={15} height={15} />
-                          </button>
-                        </div>
+                        {single ? null : (
+                          <div className="mt-2 flex flex-col gap-1.5 pl-4">
+                            {holding.positions.map((position) => (
+                              <div
+                                key={position.investment.id}
+                                className="flex items-center gap-3 rounded-xl bg-slate-50 px-3 py-2"
+                              >
+                                <span className="min-w-0 flex-1 truncate text-xs text-slate-600">
+                                  {position.investment.institution || "Sem instituição"}
+                                </span>
+                                <span className="text-xs text-slate-500">
+                                  {formatNumber(position.investment.quantity)} cotas
+                                </span>
+                                <span className="w-24 text-right text-xs font-semibold text-slate-900">
+                                  {formatBRL(position.value)}
+                                </span>
+                                <div className="flex">
+                                  <button
+                                    type="button"
+                                    onClick={() => openForm(position.investment)}
+                                    className="rounded-lg p-1.5 text-slate-300 transition hover:bg-white hover:text-slate-600"
+                                  >
+                                    <IconPencil width={14} height={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDelete(position.investment.id)}
+                                    className="rounded-lg p-1.5 text-slate-300 transition hover:bg-rose-50 hover:text-rose-500"
+                                  >
+                                    <IconTrash width={14} height={14} />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
