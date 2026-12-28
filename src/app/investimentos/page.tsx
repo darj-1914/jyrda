@@ -65,6 +65,11 @@ import {
 
 type ViewMode = "carteira" | "analise" | "movimentos";
 
+interface MovementFocus {
+  name: string;
+  symbol: string | null;
+}
+
 const FALLBACK_COLOR = "#94a3b8";
 
 const CLASS_COLORS: Record<string, string> = {
@@ -292,6 +297,7 @@ function mergeSnapshot(
 
 export default function InvestimentosPage() {
   const [view, setView] = useState<ViewMode>("carteira");
+  const [movementFilter, setMovementFilter] = useState<MovementFocus | null>(null);
   const [classFilter, setClassFilter] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -666,6 +672,11 @@ export default function InvestimentosPage() {
     await reload();
   }
 
+  function openMovementHistory(holding: Holding) {
+    setMovementFilter({ name: holding.name, symbol: holding.symbol });
+    setView("movimentos");
+  }
+
   function toggleCollapseAll() {
     const next = !allCollapsed;
     const map: Record<string, boolean> = {};
@@ -752,7 +763,10 @@ export default function InvestimentosPage() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setView(item.id)}
+              onClick={() => {
+                setMovementFilter(null);
+                setView(item.id);
+              }}
               className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition ${
                 active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
               }`}
@@ -770,7 +784,7 @@ export default function InvestimentosPage() {
         </Card>
       ) : null}
 
-      {view === "movimentos" ? <MovementsTab /> : null}
+      {view === "movimentos" ? <MovementsTab focus={movementFilter} /> : null}
 
       {view === "carteira" && positions.length > 0 ? (
         <>
@@ -1048,6 +1062,14 @@ export default function InvestimentosPage() {
                                 : `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`}
                             </p>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => openMovementHistory(holding)}
+                            title="Ver histórico de movimentações"
+                            className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-600"
+                          >
+                            <IconList width={15} height={15} />
+                          </button>
                           {single ? (
                             <div className="flex flex-col">
                               <button
@@ -1586,7 +1608,26 @@ function FilterChip({
   );
 }
 
-function MovementsTab() {
+function normalizeAssetKey(value: string): string {
+  return value.trim().toUpperCase().replace(/\.SA$/, "");
+}
+
+interface AssetFilter {
+  label: string;
+  keys: string[];
+}
+
+function buildAssetFilter(name: string, symbol: string | null): AssetFilter {
+  const keys = [normalizeAssetKey(name)];
+
+  if (symbol) {
+    keys.push(normalizeAssetKey(symbol));
+  }
+
+  return { label: name || symbol || "Ativo", keys: keys.filter(Boolean) };
+}
+
+function MovementsTab({ focus }: { focus?: MovementFocus | null }) {
   const { data, loading, error, reload } = useLoader<Movement[]>(listMovements, []);
   const movements = data ?? [];
 
@@ -1609,6 +1650,9 @@ function MovementsTab() {
   const [kindFilter, setKindFilter] = useState<string | null>(null);
   const [areaFilter, setAreaFilter] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [assetFilter, setAssetFilter] = useState<AssetFilter | null>(() =>
+    focus ? buildAssetFilter(focus.name, focus.symbol) : null,
+  );
 
   function resetForm() {
     setEditingId(null);
@@ -1697,6 +1741,17 @@ function MovementsTab() {
     const term = search.trim().toLowerCase();
 
     return movements.filter((movement) => {
+      if (assetFilter) {
+        const keys = [
+          normalizeAssetKey(movement.asset_name),
+          normalizeAssetKey(movement.symbol),
+        ].filter(Boolean);
+
+        if (!keys.some((key) => assetFilter.keys.includes(key))) {
+          return false;
+        }
+      }
+
       if (kindFilter && movement.kind !== kindFilter) {
         return false;
       }
@@ -1716,7 +1771,7 @@ function MovementsTab() {
 
       return true;
     });
-  }, [movements, kindFilter, areaFilter, search]);
+  }, [movements, kindFilter, areaFilter, search, assetFilter]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, Movement[]>();
@@ -1751,6 +1806,21 @@ function MovementsTab() {
   return (
     <>
       <Card className="flex flex-col gap-2.5 p-3">
+        {assetFilter ? (
+          <div className="flex items-center gap-2 rounded-xl bg-slate-900 px-3 py-2 text-white">
+            <IconList width={15} height={15} />
+            <span className="min-w-0 flex-1 truncate text-xs">
+              Histórico de <strong className="font-semibold">{assetFilter.label}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => setAssetFilter(null)}
+              className="rounded-lg p-0.5 text-white/70 transition hover:text-white"
+            >
+              <IconX width={14} height={14} />
+            </button>
+          </div>
+        ) : null}
         <div className="flex items-center gap-2 rounded-xl border border-slate-200 px-2.5 py-2">
           <span className="text-slate-300">
             <IconSearch width={16} height={16} />
@@ -1802,7 +1872,13 @@ function MovementsTab() {
 
       {filtered.length === 0 ? (
         <Card>
-          <EmptyState message="Nenhuma movimentação registrada. Toque em + para lançar." />
+          <EmptyState
+            message={
+              assetFilter
+                ? `Nenhuma movimentação registrada para ${assetFilter.label}.`
+                : "Nenhuma movimentação registrada. Toque em + para lançar."
+            }
+          />
         </Card>
       ) : null}
 
