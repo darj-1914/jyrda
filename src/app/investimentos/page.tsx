@@ -95,10 +95,11 @@ interface Position {
   price: number;
   previousClose: number;
   hasQuote: boolean;
+  costKnown: boolean;
   value: number;
   cost: number;
-  profit: number;
-  profitPct: number;
+  profit: number | null;
+  profitPct: number | null;
   dayChange: number;
   dayChangePct: number;
 }
@@ -119,24 +120,28 @@ function buildPositions(investments: Investment[], quotes: Record<string, Quote>
   return investments.map((investment) => {
     const quantity = Number(investment.quantity) || 0;
     const avgPrice = Number(investment.avg_price) || 0;
-    const cost = quantity * avgPrice;
+    const manualPrice = Number(investment.current_price) || 0;
     const quote = investment.symbol ? quotes[investment.symbol] : undefined;
     const factor = investment.quote_currency === "USD" ? usd : 1;
 
     const hasQuote = Boolean(quote);
-    const price = hasQuote ? quote!.price * factor : avgPrice;
-    const previousClose = hasQuote ? quote!.previousClose * factor : avgPrice;
+    const price = hasQuote ? quote!.price * factor : manualPrice > 0 ? manualPrice : avgPrice;
+    const previousClose = hasQuote ? quote!.previousClose * factor : price;
+    const costKnown = avgPrice > 0;
+    const cost = quantity * avgPrice;
     const value = quantity * price;
-    const profit = value - cost;
-    const profitPct = cost > 0 ? (profit / cost) * 100 : 0;
+    const profit = costKnown ? value - cost : null;
+    const profitPct = costKnown && cost > 0 ? ((value - cost) / cost) * 100 : null;
     const dayChange = quantity * (price - previousClose);
-    const dayChangePct = previousClose > 0 ? ((price - previousClose) / previousClose) * 100 : 0;
+    const dayChangePct =
+      hasQuote && previousClose > 0 ? ((price - previousClose) / previousClose) * 100 : 0;
 
     return {
       investment,
       price,
       previousClose,
       hasQuote,
+      costKnown,
       value,
       cost,
       profit,
@@ -169,6 +174,7 @@ export default function InvestimentosPage() {
   const [currency, setCurrency] = useState<string>("BRL");
   const [quantity, setQuantity] = useState("");
   const [avgPrice, setAvgPrice] = useState("");
+  const [currentPrice, setCurrentPrice] = useState("");
 
   const [quotes, setQuotes] = useState<Record<string, Quote>>({});
   const [quotesLoading, setQuotesLoading] = useState(false);
@@ -231,9 +237,10 @@ export default function InvestimentosPage() {
   const positions = useMemo(() => buildPositions(investments, quotes), [investments, quotes]);
 
   const totalValue = positions.reduce((sum, item) => sum + item.value, 0);
-  const totalCost = positions.reduce((sum, item) => sum + item.cost, 0);
-  const totalProfit = totalValue - totalCost;
+  const totalCost = positions.reduce((sum, item) => sum + (item.costKnown ? item.cost : 0), 0);
+  const totalProfit = positions.reduce((sum, item) => sum + (item.profit ?? 0), 0);
   const totalProfitPct = totalCost > 0 ? (totalProfit / totalCost) * 100 : 0;
+  const unknownCostCount = positions.filter((item) => !item.costKnown).length;
   const totalDayChange = positions.reduce((sum, item) => sum + item.dayChange, 0);
   const totalPrevValue = totalValue - totalDayChange;
   const totalDayPct = totalPrevValue > 0 ? (totalDayChange / totalPrevValue) * 100 : 0;
@@ -317,8 +324,11 @@ export default function InvestimentosPage() {
   const topWeight = topPosition && totalValue > 0 ? (topPosition.value / totalValue) * 100 : 0;
 
   const quotedPositions = positions.filter((item) => item.hasQuote);
-  const best = [...quotedPositions].sort((a, b) => b.profitPct - a.profitPct)[0] ?? null;
-  const worst = [...quotedPositions].sort((a, b) => a.profitPct - b.profitPct)[0] ?? null;
+  const ratedPositions = positions.filter(
+    (item): item is Position & { profit: number; profitPct: number } => item.profitPct !== null,
+  );
+  const best = [...ratedPositions].sort((a, b) => b.profitPct - a.profitPct)[0] ?? null;
+  const worst = [...ratedPositions].sort((a, b) => a.profitPct - b.profitPct)[0] ?? null;
   const movers = [...quotedPositions]
     .sort((a, b) => Math.abs(b.dayChangePct) - Math.abs(a.dayChangePct))
     .slice(0, 5);
@@ -347,7 +357,8 @@ export default function InvestimentosPage() {
       setSymbol(investment.symbol ?? "");
       setCurrency(investment.quote_currency || "BRL");
       setQuantity(String(investment.quantity ?? ""));
-      setAvgPrice(String(investment.avg_price ?? ""));
+      setAvgPrice(Number(investment.avg_price) ? String(investment.avg_price) : "");
+      setCurrentPrice(Number(investment.current_price) ? String(investment.current_price) : "");
     } else {
       setEditingId(null);
       setName("");
@@ -357,6 +368,7 @@ export default function InvestimentosPage() {
       setCurrency("BRL");
       setQuantity("");
       setAvgPrice("");
+      setCurrentPrice("");
     }
 
     setFormOpen(true);
@@ -389,6 +401,7 @@ export default function InvestimentosPage() {
         institution: institution.trim() || null,
         quantity: parsedQuantity,
         avg_price: parsedPrice,
+        current_price: parseNumber(currentPrice),
         quote_currency: currency,
         note: null,
       };
@@ -442,11 +455,15 @@ export default function InvestimentosPage() {
 
       <Card className="grid grid-cols-2 gap-2 p-3">
         <Stat label="Patrimônio" value={formatBRL(totalValue)} />
-        <Stat label="Investido" value={formatBRL(totalCost)} />
+        <Stat label="Investido" value={totalCost > 0 ? formatBRL(totalCost) : "—"} />
         <Stat
           label="Rentabilidade"
-          value={`${formatBRL(totalProfit)} (${totalProfitPct >= 0 ? "+" : ""}${totalProfitPct.toFixed(1)}%)`}
-          tone={totalProfit >= 0 ? "positive" : "negative"}
+          value={
+            totalCost > 0
+              ? `${formatBRL(totalProfit)} (${totalProfitPct >= 0 ? "+" : ""}${totalProfitPct.toFixed(1)}%)`
+              : "—"
+          }
+          tone={totalCost > 0 ? (totalProfit >= 0 ? "positive" : "negative") : "neutral"}
         />
         <Stat
           label="Variação hoje"
@@ -454,6 +471,13 @@ export default function InvestimentosPage() {
           tone={totalDayChange >= 0 ? "positive" : "negative"}
         />
       </Card>
+
+      {unknownCostCount > 0 ? (
+        <p className="-mt-1 px-1 text-[11px] text-slate-400">
+          {unknownCostCount} ativo(s) sem preço médio — a rentabilidade considera só os ativos com
+          custo informado. Edite o ativo para preencher.
+        </p>
+      ) : null}
 
       <div className="flex rounded-xl border border-slate-200 bg-white p-1">
         {VIEWS.map((item) => {
@@ -595,7 +619,13 @@ export default function InvestimentosPage() {
                 <div className="flex flex-col divide-y divide-slate-100 px-4 pb-3">
                   {group.items.map((position) => {
                     const item = position.investment;
-                    const tone = position.profitPct >= 0 ? "text-emerald-600" : "text-rose-600";
+                    const pct = position.profitPct;
+                    const tone =
+                      pct === null
+                        ? "text-slate-400"
+                        : pct >= 0
+                          ? "text-emerald-600"
+                          : "text-rose-600";
                     return (
                       <div key={item.id} className="flex items-center gap-3 py-2.5">
                         <span
@@ -614,8 +644,10 @@ export default function InvestimentosPage() {
                             ) : null}
                           </p>
                           <p className="text-[11px] text-slate-400">
-                            {formatNumber(item.quantity)} × {formatBRL(Number(item.avg_price))}
+                            {formatNumber(item.quantity)} ×{" "}
+                            {Number(item.avg_price) ? formatBRL(Number(item.avg_price)) : "—"}
                             {item.institution ? ` · ${item.institution}` : ""}
+                            {item.symbol && !position.hasQuote ? " · sem cotação" : ""}
                           </p>
                         </div>
                         <div className="text-right">
@@ -623,9 +655,9 @@ export default function InvestimentosPage() {
                             {formatBRL(position.value)}
                           </p>
                           <p className={`text-[11px] font-medium ${tone}`}>
-                            {position.hasQuote
-                              ? `${position.profitPct >= 0 ? "+" : ""}${position.profitPct.toFixed(1)}%`
-                              : "sem cotação"}
+                            {pct === null
+                              ? "custo não informado"
+                              : `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`}
                           </p>
                         </div>
                         <div className="flex flex-col">
@@ -920,12 +952,20 @@ export default function InvestimentosPage() {
                   onChange={(event) => setQuantity(event.target.value)}
                 />
               </Field>
-              <Field label="Preço médio" hint="Em R$ por cota">
+              <Field label="Preço médio" hint="Custo por cota (opcional)">
                 <TextInput
                   inputMode="decimal"
                   placeholder="0,00"
                   value={avgPrice}
                   onChange={(event) => setAvgPrice(event.target.value)}
+                />
+              </Field>
+              <Field label="Valor atual" hint="Renda fixa / sem cotação">
+                <TextInput
+                  inputMode="decimal"
+                  placeholder="0,00"
+                  value={currentPrice}
+                  onChange={(event) => setCurrentPrice(event.target.value)}
                 />
               </Field>
               <Field label="Moeda da cotação">
@@ -937,7 +977,7 @@ export default function InvestimentosPage() {
                   ))}
                 </Select>
               </Field>
-              <div className="flex items-end">
+              <div className="col-span-2 flex items-end">
                 <Button type="submit" disabled={saving} className="w-full">
                   {saving ? "Salvando..." : editingId ? "Salvar" : "Adicionar"}
                 </Button>
@@ -945,8 +985,9 @@ export default function InvestimentosPage() {
             </form>
 
             <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
-              Renda fixa sem código é tratada pelo valor investido (quantidade 1). Cripto cotada em
-              dólar é convertida automaticamente pelo câmbio do dia.
+              Só o nome e a quantidade são obrigatórios. Deixe o preço médio em branco se não souber
+              (a rentabilidade fica pendente). Para renda fixa sem código, informe o valor atual
+              manualmente. Cripto cotada em dólar é convertida pelo câmbio do dia.
             </p>
           </div>
         </div>

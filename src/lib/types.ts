@@ -126,6 +126,7 @@ export const INSTITUTIONS: readonly string[] = [
   "Caixa",
   "Genial",
   "Terra Investimentos",
+  "Daycoval",
   "Binance",
   "Outros",
 ];
@@ -176,6 +177,7 @@ export interface Investment {
   institution: string | null;
   quantity: number;
   avg_price: number;
+  current_price: number;
   quote_currency: string;
   note: string | null;
   created_at: string;

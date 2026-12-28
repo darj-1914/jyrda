@@ -99,6 +99,7 @@ create table if not exists public.investments (
   institution text,
   quantity numeric(20, 8) not null default 0,
   avg_price numeric(20, 8) not null default 0,
+  current_price numeric(20, 8) not null default 0,
   quote_currency text not null default 'BRL' check (quote_currency in ('BRL', 'USD')),
   note text,
   created_at timestamptz not null default now()
