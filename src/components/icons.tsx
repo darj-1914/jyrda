@@ -136,6 +136,60 @@ export function IconChevronRight(props: IconProps) {
   );
 }
 
+export function IconCalendar(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M3 9h18" />
+      <path d="M8 3v4" />
+      <path d="M16 3v4" />
+    </Base>
+  );
+}
+
+export function IconList(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M8 6h13" />
+      <path d="M8 12h13" />
+      <path d="M8 18h13" />
+      <path d="M3 6h.01" />
+      <path d="M3 12h.01" />
+      <path d="M3 18h.01" />
+    </Base>
+  );
+}
+
+export function IconChart(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M4 20V11" />
+      <path d="M10 20V5" />
+      <path d="M16 20v-6" />
+      <path d="M3 20h18" />
+    </Base>
+  );
+}
+
+export function IconFilter(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M3 5h18" />
+      <path d="M6 12h12" />
+      <path d="M10 19h4" />
+    </Base>
+  );
+}
+
+export function IconSearch(props: IconProps) {
+  return (
+    <Base {...props}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-3.6-3.6" />
+    </Base>
+  );
+}
+
 export function IconLogout(props: IconProps) {
   return (
     <Base {...props}>

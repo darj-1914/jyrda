@@ -28,6 +28,18 @@ export const MONTH_SHORT = [
   "Dez",
 ];
 
+export const WEEKDAY_SHORT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+
+export const WEEKDAY_LONG = [
+  "Domingo",
+  "Segunda",
+  "Terça",
+  "Quarta",
+  "Quinta",
+  "Sexta",
+  "Sábado",
+];
+
 const currencyFormatter = new Intl.NumberFormat("pt-BR", {
   style: "currency",
   currency: "BRL",
@@ -85,6 +97,16 @@ export function monthShortLabel(year: number, month: number): string {
 
 export function daysInMonth(year: number, month: number): number {
   return new Date(year, month, 0).getDate();
+}
+
+/** Índice do dia da semana (0=domingo) para uma data ISO "yyyy-mm-dd". */
+export function weekdayIndex(iso: string): number {
+  const [year, month, day] = iso.split("-").map(Number);
+  return new Date(year, month - 1, day).getDay();
+}
+
+export function weekdayLabel(iso: string): string {
+  return WEEKDAY_LONG[weekdayIndex(iso)];
 }
 
 /** Converte "1.234,56" ou "1234.56" em número. */
