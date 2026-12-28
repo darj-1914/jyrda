@@ -9,6 +9,9 @@
 --     você preencher).
 --   * Cripto é cotada em USD (quote_currency = 'USD'); o app converte pelo dólar.
 
+-- Garante a coluna de valor atual mesmo que a tabela tenha sido criada numa versão antiga.
+alter table public.investments add column if not exists current_price numeric(20, 8) not null default 0;
+
 delete from public.investments
 where user_id = (select user_id from public.settings limit 1);
 
