@@ -160,6 +160,38 @@ function buildPositions(investments: Investment[], quotes: Record<string, Quote>
   });
 }
 
+interface Mover {
+  name: string;
+  price: number;
+  dayChange: number;
+  dayChangePct: number;
+}
+
+function buildMovers(positions: Position[]): Mover[] {
+  const map = new Map<string, Mover>();
+
+  positions.forEach((position) => {
+    const key = position.investment.symbol || position.investment.name;
+    const existing = map.get(key);
+
+    if (existing) {
+      existing.dayChange += position.dayChange;
+      return;
+    }
+
+    map.set(key, {
+      name: position.investment.name,
+      price: position.price,
+      dayChange: position.dayChange,
+      dayChangePct: position.dayChangePct,
+    });
+  });
+
+  return [...map.values()]
+    .sort((a, b) => Math.abs(b.dayChangePct) - Math.abs(a.dayChangePct))
+    .slice(0, 5);
+}
+
 function mergeSnapshot(
   list: InvestmentSnapshot[],
   snapshot: InvestmentSnapshot,
@@ -357,6 +389,9 @@ export default function InvestimentosPage() {
     profitFilter !== "all" ||
     search.trim().length > 0;
 
+  const allCollapsed =
+    filteredGroups.length > 0 && filteredGroups.every((group) => collapsed[group.name]);
+
   const classBreakdown = byClass.map((group) => ({
     name: group.name,
     value: group.value,
@@ -388,10 +423,12 @@ export default function InvestimentosPage() {
     (item): item is Position & { profit: number; profitPct: number } => item.profitPct !== null,
   );
   const best = [...ratedPositions].sort((a, b) => b.profitPct - a.profitPct)[0] ?? null;
-  const worst = [...ratedPositions].sort((a, b) => a.profitPct - b.profitPct)[0] ?? null;
-  const movers = [...quotedPositions]
-    .sort((a, b) => Math.abs(b.dayChangePct) - Math.abs(a.dayChangePct))
-    .slice(0, 5);
+  const worstCandidate = [...ratedPositions].sort((a, b) => a.profitPct - b.profitPct)[0] ?? null;
+  const worst =
+    best && worstCandidate && best.investment.id !== worstCandidate.investment.id
+      ? worstCandidate
+      : null;
+  const movers = buildMovers(quotedPositions);
 
   const targetWeight = byClass.length > 0 ? 100 / byClass.length : 0;
 
@@ -528,6 +565,15 @@ export default function InvestimentosPage() {
   async function handleDelete(id: string) {
     await deleteInvestment(id);
     await reload();
+  }
+
+  function toggleCollapseAll() {
+    const next = !allCollapsed;
+    const map: Record<string, boolean> = {};
+    filteredGroups.forEach((group) => {
+      map[group.name] = next;
+    });
+    setCollapsed(map);
   }
 
   if (loading) {
@@ -776,6 +822,25 @@ export default function InvestimentosPage() {
                 })}
               </div>
             ) : null}
+
+            {filteredGroups.length > 1 ? (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={toggleCollapseAll}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
+                >
+                  <span
+                    className={`text-slate-400 transition-transform ${
+                      allCollapsed ? "" : "rotate-90"
+                    }`}
+                  >
+                    <IconChevronRight width={14} height={14} />
+                  </span>
+                  {allCollapsed ? "Expandir tudo" : "Recolher tudo"}
+                </button>
+              </div>
+            ) : null}
           </Card>
 
           {filteredGroups.length === 0 ? (
@@ -930,8 +995,8 @@ export default function InvestimentosPage() {
                 value={`${metrics.fixedPct.toFixed(0)}% / ${metrics.variablePct.toFixed(0)}%`}
               />
               <InsightRow
-                label="Ativos no lucro / prejuízo"
-                value={`${metrics.gainers} / ${metrics.losers}`}
+                label="No lucro / prejuízo / sem custo"
+                value={`${metrics.gainers} / ${metrics.losers} / ${unknownCostCount}`}
               />
               <InsightRow
                 label="Ticket médio por ativo"
@@ -1014,21 +1079,21 @@ export default function InvestimentosPage() {
               {movers.length === 0 ? (
                 <EmptyState message="Sem cotações para comparar." />
               ) : (
-                movers.map((position) => (
-                  <div key={position.investment.id} className="flex items-center justify-between py-2.5">
+                movers.map((mover) => (
+                  <div key={mover.name} className="flex items-center justify-between py-2.5">
                     <div className="min-w-0">
-                      <p className="truncate text-sm text-slate-800">{position.investment.name}</p>
+                      <p className="truncate text-sm text-slate-800">{mover.name}</p>
                       <p className="text-[11px] text-slate-400">
-                        {formatBRL(position.price)} · {formatBRL(position.dayChange)}
+                        {formatBRL(mover.price)} · {formatBRL(mover.dayChange)}
                       </p>
                     </div>
                     <span
                       className={`text-sm font-semibold ${
-                        position.dayChangePct >= 0 ? "text-emerald-600" : "text-rose-600"
+                        mover.dayChangePct >= 0 ? "text-emerald-600" : "text-rose-600"
                       }`}
                     >
-                      {position.dayChangePct >= 0 ? "+" : ""}
-                      {position.dayChangePct.toFixed(2)}%
+                      {mover.dayChangePct >= 0 ? "+" : ""}
+                      {mover.dayChangePct.toFixed(2)}%
                     </span>
                   </div>
                 ))
