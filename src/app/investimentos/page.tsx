@@ -14,23 +14,31 @@ import {
 } from "recharts";
 import {
   createInvestment,
+  createMovement,
   deleteInvestment,
+  deleteMovement,
   listInvestments,
+  listMovements,
   listSnapshots,
   updateInvestment,
+  updateMovement,
   upsertSnapshot,
   type InvestmentInput,
+  type MovementInput,
 } from "@/lib/api";
 import { USD_SYMBOL, fetchQuotes, type Quote } from "@/lib/quotes";
 import {
   ASSET_CLASSES,
   INSTITUTIONS,
+  MOVEMENT_AREAS,
+  MOVEMENT_KINDS,
   QUOTE_CURRENCIES,
   TICKER_SUGGESTIONS,
   type Investment,
   type InvestmentSnapshot,
+  type Movement,
 } from "@/lib/types";
-import { formatBRL, formatCompact, formatDateShort, todayISO } from "@/lib/format";
+import { formatBRL, formatCompact, formatDateShort, todayISO, weekdayLabel } from "@/lib/format";
 import { useLoader } from "@/lib/use-loader";
 import {
   Button,
@@ -55,7 +63,7 @@ import {
   IconX,
 } from "@/components/icons";
 
-type ViewMode = "carteira" | "analise";
+type ViewMode = "carteira" | "analise" | "movimentos";
 
 const FALLBACK_COLOR = "#94a3b8";
 
@@ -88,7 +96,18 @@ const PALETTE = [
 const VIEWS: Array<{ id: ViewMode; label: string; icon: typeof IconList }> = [
   { id: "carteira", label: "Carteira", icon: IconList },
   { id: "analise", label: "Análise", icon: IconChart },
+  { id: "movimentos", label: "Extrato", icon: IconBriefcase },
 ];
+
+const MOVEMENT_TONES: Record<string, string> = {
+  Aporte: "bg-emerald-50 text-emerald-600",
+  Entrada: "bg-emerald-50 text-emerald-600",
+  Compra: "bg-sky-50 text-sky-600",
+  Transferência: "bg-indigo-50 text-indigo-600",
+  Resgate: "bg-amber-50 text-amber-600",
+  Venda: "bg-rose-50 text-rose-600",
+  Saída: "bg-rose-50 text-rose-600",
+};
 
 const RATE_OPTIONS = ["4", "6", "8", "10", "12"];
 
@@ -695,30 +714,34 @@ export default function InvestimentosPage() {
         </div>
       </div>
 
-      <Card className="grid grid-cols-2 gap-2 p-3">
-        <Stat label="Patrimônio" value={formatBRL(totalValue)} />
-        <Stat label="Diversificação" value={`${metrics.diversificationScore}/100`} />
-        <Stat
-          label="Rentabilidade"
-          value={
-            totalCost > 0
-              ? `${formatBRL(totalProfit)} (${totalProfitPct >= 0 ? "+" : ""}${totalProfitPct.toFixed(1)}%)`
-              : "—"
-          }
-          tone={totalCost > 0 ? (totalProfit >= 0 ? "positive" : "negative") : "neutral"}
-        />
-        <Stat
-          label="Variação hoje"
-          value={`${formatBRL(totalDayChange)} (${totalDayPct >= 0 ? "+" : ""}${totalDayPct.toFixed(1)}%)`}
-          tone={totalDayChange >= 0 ? "positive" : "negative"}
-        />
-      </Card>
+      {view !== "movimentos" ? (
+        <>
+          <Card className="grid grid-cols-2 gap-2 p-3">
+            <Stat label="Patrimônio" value={formatBRL(totalValue)} />
+            <Stat label="Diversificação" value={`${metrics.diversificationScore}/100`} />
+            <Stat
+              label="Rentabilidade"
+              value={
+                totalCost > 0
+                  ? `${formatBRL(totalProfit)} (${totalProfitPct >= 0 ? "+" : ""}${totalProfitPct.toFixed(1)}%)`
+                  : "—"
+              }
+              tone={totalCost > 0 ? (totalProfit >= 0 ? "positive" : "negative") : "neutral"}
+            />
+            <Stat
+              label="Variação hoje"
+              value={`${formatBRL(totalDayChange)} (${totalDayPct >= 0 ? "+" : ""}${totalDayPct.toFixed(1)}%)`}
+              tone={totalDayChange >= 0 ? "positive" : "negative"}
+            />
+          </Card>
 
-      {unknownCostCount > 0 ? (
-        <p className="-mt-1 px-1 text-[11px] text-slate-400">
-          {unknownCostCount} ativo(s) sem preço médio — a rentabilidade considera só os ativos com
-          custo informado. Edite o ativo para preencher.
-        </p>
+          {unknownCostCount > 0 ? (
+            <p className="-mt-1 px-1 text-[11px] text-slate-400">
+              {unknownCostCount} ativo(s) sem preço médio — a rentabilidade considera só os ativos
+              com custo informado. Edite o ativo para preencher.
+            </p>
+          ) : null}
+        </>
       ) : null}
 
       <div className="flex rounded-xl border border-slate-200 bg-white p-1">
@@ -741,11 +764,13 @@ export default function InvestimentosPage() {
         })}
       </div>
 
-      {positions.length === 0 ? (
+      {view !== "movimentos" && positions.length === 0 ? (
         <Card>
           <EmptyState message="Nenhum investimento cadastrado. Toque em + para começar." />
         </Card>
       ) : null}
+
+      {view === "movimentos" ? <MovementsTab /> : null}
 
       {view === "carteira" && positions.length > 0 ? (
         <>
@@ -1334,14 +1359,16 @@ export default function InvestimentosPage() {
         </>
       ) : null}
 
-      <button
-        type="button"
-        onClick={() => openForm()}
-        className="fixed bottom-24 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-slate-900 text-white shadow-lg transition hover:bg-slate-800 md:bottom-6 md:right-6"
-        aria-label="Novo investimento"
-      >
-        <IconPlus width={24} height={24} />
-      </button>
+      {view !== "movimentos" ? (
+        <button
+          type="button"
+          onClick={() => openForm()}
+          className="fixed bottom-24 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-slate-900 text-white shadow-lg transition hover:bg-slate-800 md:bottom-6 md:right-6"
+          aria-label="Novo investimento"
+        >
+          <IconPlus width={24} height={24} />
+        </button>
+      ) : null}
 
       {formOpen ? (
         <div
@@ -1516,5 +1543,483 @@ function BreakdownChart({
       </ResponsiveContainer>
       <p className="mt-1 text-center text-[11px] text-slate-400">{formatBRL(total)} no total</p>
     </div>
+  );
+}
+
+function movementDetail(movement: Movement): string {
+  const parts: string[] = [movement.area];
+
+  if (movement.institution && movement.target_institution) {
+    parts.push(`${movement.institution} → ${movement.target_institution}`);
+  } else if (movement.institution) {
+    parts.push(movement.institution);
+  }
+
+  if (movement.note) {
+    parts.push(movement.note);
+  }
+
+  return parts.join(" · ");
+}
+
+function FilterChip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+        active
+          ? "border-slate-900 bg-slate-900 text-white"
+          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function MovementsTab() {
+  const { data, loading, error, reload } = useLoader<Movement[]>(listMovements, []);
+  const movements = data ?? [];
+
+  const [open, setOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const [occurredOn, setOccurredOn] = useState(todayISO());
+  const [kind, setKind] = useState<string>(MOVEMENT_KINDS[0]);
+  const [area, setArea] = useState<string>(MOVEMENT_AREAS[0]);
+  const [assetName, setAssetName] = useState("");
+  const [symbol, setSymbol] = useState("");
+  const [institution, setInstitution] = useState("");
+  const [targetInstitution, setTargetInstitution] = useState("");
+  const [quantity, setQuantity] = useState("");
+  const [unitPrice, setUnitPrice] = useState("");
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+
+  const [kindFilter, setKindFilter] = useState<string | null>(null);
+  const [areaFilter, setAreaFilter] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+
+  function resetForm() {
+    setEditingId(null);
+    setOccurredOn(todayISO());
+    setKind(MOVEMENT_KINDS[0]);
+    setArea(MOVEMENT_AREAS[0]);
+    setAssetName("");
+    setSymbol("");
+    setInstitution("");
+    setTargetInstitution("");
+    setQuantity("");
+    setUnitPrice("");
+    setAmount("");
+    setNote("");
+  }
+
+  function openForm(movement?: Movement) {
+    if (movement) {
+      setEditingId(movement.id);
+      setOccurredOn(movement.occurred_on);
+      setKind(movement.kind);
+      setArea(movement.area);
+      setAssetName(movement.asset_name);
+      setSymbol(movement.symbol);
+      setInstitution(movement.institution ?? "");
+      setTargetInstitution(movement.target_institution ?? "");
+      setQuantity(movement.quantity ? String(movement.quantity) : "");
+      setUnitPrice(movement.unit_price ? String(movement.unit_price) : "");
+      setAmount(movement.amount ? String(movement.amount) : "");
+      setNote(movement.note ?? "");
+    } else {
+      resetForm();
+    }
+
+    setOpen(true);
+  }
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+
+    const parsedQuantity = parseNumber(quantity);
+    const parsedUnitPrice = parseNumber(unitPrice);
+    let parsedAmount = parseNumber(amount);
+
+    if (!parsedAmount && parsedQuantity > 0 && parsedUnitPrice > 0) {
+      parsedAmount = parsedQuantity * parsedUnitPrice;
+    }
+
+    const input: MovementInput = {
+      occurred_on: occurredOn,
+      kind,
+      area,
+      asset_name: assetName.trim(),
+      symbol: symbol.trim(),
+      institution: institution.trim() || null,
+      target_institution: kind === "Transferência" ? targetInstitution.trim() || null : null,
+      quantity: parsedQuantity,
+      unit_price: parsedUnitPrice,
+      amount: parsedAmount,
+      note: note.trim() || null,
+    };
+
+    setSaving(true);
+
+    try {
+      if (editingId) {
+        await updateMovement(editingId, input);
+      } else {
+        await createMovement(input);
+      }
+
+      setOpen(false);
+      resetForm();
+      await reload();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    await deleteMovement(id);
+    await reload();
+  }
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase();
+
+    return movements.filter((movement) => {
+      if (kindFilter && movement.kind !== kindFilter) {
+        return false;
+      }
+
+      if (areaFilter && movement.area !== areaFilter) {
+        return false;
+      }
+
+      if (term) {
+        const haystack =
+          `${movement.asset_name} ${movement.symbol} ${movement.institution ?? ""} ${movement.target_institution ?? ""} ${movement.note ?? ""}`.toLowerCase();
+
+        if (!haystack.includes(term)) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [movements, kindFilter, areaFilter, search]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, Movement[]>();
+
+    filtered.forEach((movement) => {
+      const list = map.get(movement.occurred_on) ?? [];
+      list.push(movement);
+      map.set(movement.occurred_on, list);
+    });
+
+    return [...map.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
+  }, [filtered]);
+
+  const totalAmount = filtered.reduce((sum, movement) => sum + movement.amount, 0);
+
+  if (loading && !data) {
+    return (
+      <Card>
+        <EmptyState message="Carregando movimentações..." />
+      </Card>
+    );
+  }
+
+  if (error) {
+    return (
+      <Card>
+        <EmptyState message={error} />
+      </Card>
+    );
+  }
+
+  return (
+    <>
+      <Card className="flex flex-col gap-2.5 p-3">
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 px-2.5 py-2">
+          <span className="text-slate-300">
+            <IconSearch width={16} height={16} />
+          </span>
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Buscar por ativo, corretora ou observação"
+            className="min-w-0 flex-1 bg-transparent text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none"
+          />
+          {search ? (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              className="rounded-lg p-0.5 text-slate-300 hover:text-slate-500"
+            >
+              <IconX width={14} height={14} />
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          <FilterChip active={kindFilter === null} onClick={() => setKindFilter(null)}>
+            Todos
+          </FilterChip>
+          {MOVEMENT_KINDS.map((item) => (
+            <FilterChip key={item} active={kindFilter === item} onClick={() => setKindFilter(item)}>
+              {item}
+            </FilterChip>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          <FilterChip active={areaFilter === null} onClick={() => setAreaFilter(null)}>
+            Todas as áreas
+          </FilterChip>
+          {MOVEMENT_AREAS.map((item) => (
+            <FilterChip key={item} active={areaFilter === item} onClick={() => setAreaFilter(item)}>
+              {item}
+            </FilterChip>
+          ))}
+        </div>
+      </Card>
+
+      <Card className="grid grid-cols-2 gap-2 p-3">
+        <Stat label="Movimentações" value={String(filtered.length)} />
+        <Stat label="Total movimentado" value={formatBRL(totalAmount)} />
+      </Card>
+
+      {filtered.length === 0 ? (
+        <Card>
+          <EmptyState message="Nenhuma movimentação registrada. Toque em + para lançar." />
+        </Card>
+      ) : null}
+
+      {grouped.map(([date, items]) => {
+        const dayTotal = items.reduce((sum, movement) => sum + movement.amount, 0);
+
+        return (
+          <Card key={date}>
+            <SectionHeader
+              title={weekdayLabel(date)}
+              subtitle={formatDateShort(date)}
+              action={
+                <div className="text-right">
+                  <p className="text-[11px] uppercase tracking-wide text-slate-400">Total</p>
+                  <p className="text-sm font-semibold text-slate-900">{formatBRL(dayTotal)}</p>
+                </div>
+              }
+            />
+            <div className="flex flex-col divide-y divide-slate-100 px-4 pb-3">
+              {items.map((movement) => (
+                <div key={movement.id} className="flex items-center gap-3 py-2.5">
+                  <span
+                    className={`shrink-0 rounded-lg px-2 py-1 text-[10px] font-semibold uppercase tracking-wide ${
+                      MOVEMENT_TONES[movement.kind] ?? "bg-slate-100 text-slate-500"
+                    }`}
+                  >
+                    {movement.kind}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-slate-800">
+                      {movement.asset_name || movement.area}
+                      {movement.symbol ? (
+                        <span className="ml-1.5 text-[11px] font-normal text-slate-400">
+                          {movement.symbol}
+                        </span>
+                      ) : null}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-400">{movementDetail(movement)}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-semibold text-slate-900">
+                      {formatBRL(movement.amount)}
+                    </p>
+                    {movement.quantity > 0 ? (
+                      <p className="text-[11px] text-slate-400">
+                        {formatNumber(movement.quantity)} × {formatBRL(movement.unit_price)}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-col">
+                    <button
+                      type="button"
+                      onClick={() => openForm(movement)}
+                      className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-600"
+                    >
+                      <IconPencil width={15} height={15} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(movement.id)}
+                      className="rounded-lg p-1.5 text-slate-300 transition hover:bg-rose-50 hover:text-rose-500"
+                    >
+                      <IconTrash width={15} height={15} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        );
+      })}
+
+      <button
+        type="button"
+        onClick={() => openForm()}
+        className="fixed bottom-24 right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-slate-900 text-white shadow-lg transition hover:bg-slate-800 md:bottom-6 md:right-6"
+        aria-label="Nova movimentação"
+      >
+        <IconPlus width={24} height={24} />
+      </button>
+
+      {open ? (
+        <div
+          className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-4"
+          onClick={() => setOpen(false)}
+        >
+          <div
+            className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl sm:rounded-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-2 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">
+                {editingId ? "Editar movimentação" : "Nova movimentação"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <IconX width={16} height={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="grid grid-cols-2 gap-2">
+              <Field label="Data">
+                <TextInput
+                  type="date"
+                  value={occurredOn}
+                  onChange={(event) => setOccurredOn(event.target.value)}
+                />
+              </Field>
+              <Field label="Tipo">
+                <Select value={kind} onChange={(event) => setKind(event.target.value)}>
+                  {MOVEMENT_KINDS.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Área">
+                <Select value={area} onChange={(event) => setArea(event.target.value)}>
+                  {MOVEMENT_AREAS.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Código" hint="Opcional">
+                <TextInput
+                  list="movement-symbols"
+                  placeholder="MXRF11.SA"
+                  value={symbol}
+                  onChange={(event) => setSymbol(event.target.value)}
+                />
+              </Field>
+              <Field label="Ativo" hint="Opcional">
+                <TextInput
+                  placeholder="Ex: MXRF11"
+                  value={assetName}
+                  onChange={(event) => setAssetName(event.target.value)}
+                />
+              </Field>
+              <Field label="Instituição" hint="Origem">
+                <TextInput
+                  list="movement-institutions"
+                  placeholder="XP, Itaú, Binance..."
+                  value={institution}
+                  onChange={(event) => setInstitution(event.target.value)}
+                />
+              </Field>
+              {kind === "Transferência" ? (
+                <Field label="Destino" hint="Corretora de destino">
+                  <TextInput
+                    list="movement-institutions"
+                    placeholder="XP, Itaú, Binance..."
+                    value={targetInstitution}
+                    onChange={(event) => setTargetInstitution(event.target.value)}
+                  />
+                </Field>
+              ) : null}
+              <Field label="Quantidade" hint="Opcional">
+                <TextInput
+                  inputMode="decimal"
+                  placeholder="0"
+                  value={quantity}
+                  onChange={(event) => setQuantity(event.target.value)}
+                />
+              </Field>
+              <Field label="Preço unitário" hint="Opcional">
+                <TextInput
+                  inputMode="decimal"
+                  placeholder="0,00"
+                  value={unitPrice}
+                  onChange={(event) => setUnitPrice(event.target.value)}
+                />
+              </Field>
+              <Field label="Valor" hint="Vazio = Quantidade × Preço">
+                <TextInput
+                  inputMode="decimal"
+                  placeholder="0,00"
+                  value={amount}
+                  onChange={(event) => setAmount(event.target.value)}
+                />
+              </Field>
+              <Field label="Observação" hint="Opcional">
+                <TextInput
+                  placeholder="Anotação"
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                />
+              </Field>
+              <datalist id="movement-symbols">
+                {TICKER_SUGGESTIONS.map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
+              <datalist id="movement-institutions">
+                {INSTITUTIONS.map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
+              <div className="col-span-2 flex items-end">
+                <Button type="submit" disabled={saving} className="w-full">
+                  {saving ? "Salvando..." : editingId ? "Salvar" : "Adicionar"}
+                </Button>
+              </div>
+            </form>
+
+            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+              Registre aportes, compras, vendas e transferências do dia a dia. Ativo e quantidade são
+              opcionais — para movimentações de dinheiro, informe apenas o valor.
+            </p>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }

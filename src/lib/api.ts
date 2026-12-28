@@ -14,6 +14,7 @@ import type {
   Investment,
   InvestmentSnapshot,
   MonthlyEntry,
+  Movement,
   RecurringBill,
   Settings,
 } from "./types";
@@ -379,6 +380,65 @@ export async function upsertSnapshot(
   }
 
   return data as InvestmentSnapshot;
+}
+
+// ---------------------------------------------------------------------------
+// Movimentações (extrato manual)
+// ---------------------------------------------------------------------------
+export async function listMovements(): Promise<Movement[]> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("movements")
+    .select("*")
+    .order("occurred_on", { ascending: false })
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    fail("Não foi possível carregar as movimentações.", error);
+  }
+
+  return (data ?? []) as Movement[];
+}
+
+export type MovementInput = Omit<Movement, "id" | "user_id" | "created_at">;
+
+export async function createMovement(input: MovementInput): Promise<Movement> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase.from("movements").insert(input).select("*").single();
+
+  if (error) {
+    fail("Não foi possível salvar a movimentação.", error);
+  }
+
+  return data as Movement;
+}
+
+export async function updateMovement(
+  id: string,
+  patch: Partial<MovementInput>,
+): Promise<Movement> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("movements")
+    .update(patch)
+    .eq("id", id)
+    .select("*")
+    .single();
+
+  if (error) {
+    fail("Não foi possível atualizar a movimentação.", error);
+  }
+
+  return data as Movement;
+}
+
+export async function deleteMovement(id: string): Promise<void> {
+  const supabase = getSupabase();
+  const { error } = await supabase.from("movements").delete().eq("id", id);
+
+  if (error) {
+    fail("Não foi possível remover a movimentação.", error);
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -191,3 +191,41 @@ export interface InvestmentSnapshot {
   total_cost: number;
   created_at: string;
 }
+
+// ---------------------------------------------------------------------------
+// Movimentações (extrato manual)
+// ---------------------------------------------------------------------------
+export const MOVEMENT_KINDS: readonly string[] = [
+  "Aporte",
+  "Resgate",
+  "Compra",
+  "Venda",
+  "Transferência",
+  "Entrada",
+  "Saída",
+];
+
+export const MOVEMENT_AREAS: readonly string[] = [
+  "Investimentos",
+  "Gastos do dia",
+  "Gastos fixos",
+  "Dashboard",
+  "Outros",
+];
+
+export interface Movement {
+  id: string;
+  user_id: string;
+  occurred_on: string;
+  kind: string;
+  area: string;
+  asset_name: string;
+  symbol: string;
+  institution: string | null;
+  target_institution: string | null;
+  quantity: number;
+  unit_price: number;
+  amount: number;
+  note: string | null;
+  created_at: string;
+}
