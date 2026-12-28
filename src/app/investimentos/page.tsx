@@ -289,9 +289,11 @@ export default function InvestimentosPage() {
   const totalPrevValue = totalValue - totalDayChange;
   const totalDayPct = totalPrevValue > 0 ? (totalDayChange / totalPrevValue) * 100 : 0;
 
-  const quotesReady = positions
-    .filter((item) => item.investment.symbol)
-    .every((item) => item.hasQuote);
+  const hasUsdAssets = positions.some((item) => item.investment.quote_currency === "USD");
+  const usdRate = quotes[USD_SYMBOL]?.price ?? 0;
+  const quotesReady =
+    (!hasUsdAssets || usdRate > 0) &&
+    positions.filter((item) => item.investment.symbol).every((item) => item.hasQuote);
 
   useEffect(() => {
     if (positions.length === 0 || !quotesReady) {

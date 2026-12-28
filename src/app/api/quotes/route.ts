@@ -66,13 +66,15 @@ export async function GET(request: Request) {
 
   // Sempre busca o dólar para converter ativos cotados em USD.
   const targets = [...new Set([...symbols, "USDBRL=X"])];
-  const entries = await Promise.all(targets.map((symbol) => fetchQuote(symbol)));
+  const entries = await Promise.all(
+    targets.map(async (symbol) => ({ symbol, entry: await fetchQuote(symbol) })),
+  );
 
   const quotes: Record<string, QuoteEntry> = {};
 
-  for (const entry of entries) {
+  for (const { symbol, entry } of entries) {
     if (entry) {
-      quotes[entry.symbol] = entry;
+      quotes[symbol] = entry;
     }
   }
 
