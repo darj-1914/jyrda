@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import {
   createDailyExpense,
@@ -54,12 +54,13 @@ interface DailyData {
   settings: Settings;
 }
 
-type ViewMode = "calendario" | "lista" | "analise";
+type ViewMode = "gastos" | "analise";
 type SegMode = "categoria" | "pagamento" | "semana";
 
 const FALLBACK_COLOR = "#94a3b8";
 const NO_CATEGORY = "__none__";
 const NO_METHOD = "__none__";
+const PAGE_DAYS = 10;
 
 const PALETTE = [
   "#0ea5e9",
@@ -76,8 +77,7 @@ const PALETTE = [
 ];
 
 const VIEWS: Array<{ id: ViewMode; label: string; icon: typeof IconList }> = [
-  { id: "calendario", label: "Calendário", icon: IconCalendar },
-  { id: "lista", label: "Lista", icon: IconList },
+  { id: "gastos", label: "Gastos", icon: IconCalendar },
   { id: "analise", label: "Análise", icon: IconChart },
 ];
 
@@ -92,14 +92,6 @@ const SEG_SUBTITLE: Record<SegMode, string> = {
   pagamento: "Por forma de pagamento",
   semana: "Por dia da semana",
 };
-
-function shortMoney(value: number): string {
-  if (value >= 1000) {
-    return `${(value / 1000).toFixed(1).replace(".", ",")}k`;
-  }
-
-  return String(Math.round(value));
-}
 
 function buildBreakdown(
   items: DailyExpense[],
@@ -129,10 +121,12 @@ export default function GastosPage() {
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth() + 1);
 
-  const [view, setView] = useState<ViewMode>("calendario");
+  const [view, setView] = useState<ViewMode>("gastos");
   const [seg, setSeg] = useState<SegMode>("categoria");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
+  const [visibleDays, setVisibleDays] = useState(PAGE_DAYS);
+  const sentinelRef = useRef<HTMLButtonElement | null>(null);
 
   const [dayFilter, setDayFilter] = useState<string | null>(null);
   const [catFilter, setCatFilter] = useState<string[]>([]);
@@ -310,6 +304,9 @@ export default function GastosPage() {
     return [...map.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
   }, [filtered]);
 
+  const shownGroups = grouped.slice(0, visibleDays);
+  const hasMore = visibleDays < grouped.length;
+
   const calendar = useMemo(() => {
     const firstWeekday = new Date(viewYear, viewMonth - 1, 1).getDay();
     const totalDays = daysInMonth(viewYear, viewMonth);
@@ -359,6 +356,35 @@ export default function GastosPage() {
     (search.trim() ? 1 : 0) +
     (minAmount ? 1 : 0) +
     (maxAmount ? 1 : 0);
+
+  useEffect(() => {
+    setVisibleDays(PAGE_DAYS);
+  }, [from, dayFilter, catFilter, methodFilter, search, minAmount, maxAmount]);
+
+  useEffect(() => {
+    if (view !== "gastos") {
+      return;
+    }
+
+    const node = sentinelRef.current;
+
+    if (!node) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleDays((current) => Math.min(current + PAGE_DAYS, grouped.length));
+        }
+      },
+      { rootMargin: "200px" },
+    );
+
+    observer.observe(node);
+
+    return () => observer.disconnect();
+  }, [view, visibleDays, grouped.length]);
 
   function shiftMonth(nextDelta: number) {
     const next = new Date(viewYear, viewMonth - 1 + nextDelta, 1);
@@ -511,9 +537,7 @@ export default function GastosPage() {
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
-                onClick={() =>
-                  setCatFilter(catFilter.includes(NO_CATEGORY) ? [] : [NO_CATEGORY])
-                }
+                onClick={() => setCatFilter(catFilter.includes(NO_CATEGORY) ? [] : [NO_CATEGORY])}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
                   catFilter.includes(NO_CATEGORY)
                     ? "border-slate-900 bg-slate-900 text-white"
@@ -626,155 +650,174 @@ export default function GastosPage() {
         </div>
       ) : null}
 
-      {view === "calendario" ? (
-        <Card>
-          <SectionHeader
-            title={`${MONTH_NAMES[viewMonth - 1]} ${viewYear}`}
-            subtitle="Toque em um dia para filtrar"
-            action={
-              <div className="text-right">
-                <p className="text-[11px] uppercase tracking-wide text-slate-400">Total</p>
-                <p className="text-sm font-semibold text-rose-600">{formatBRL(totalMonth)}</p>
-              </div>
-            }
-          />
-          <div className="px-3 pb-3">
-            <div className="grid grid-cols-7 gap-1">
-              {WEEKDAY_SHORT.map((label) => (
-                <div
-                  key={label}
-                  className="py-1 text-center text-[10px] font-medium uppercase tracking-wide text-slate-400"
-                >
-                  {label}
+      {view === "gastos" ? (
+        <>
+          <Card>
+            <SectionHeader
+              title={`${MONTH_NAMES[viewMonth - 1]} ${viewYear}`}
+              subtitle="Toque em um dia para filtrar"
+              action={
+                <div className="text-right">
+                  <p className="text-[11px] uppercase tracking-wide text-slate-400">Total</p>
+                  <p className="text-sm font-semibold text-rose-600">{formatBRL(totalMonth)}</p>
                 </div>
-              ))}
-              {calendar.cells.map((cell, index) => {
-                if (!cell) {
-                  return <div key={`empty-${index}`} />;
-                }
-
-                const info = calendar.totalsByDay.get(cell.iso);
-                const selected = dayFilter === cell.iso;
-                const isToday = cell.iso === todayISO();
-                const intensity =
-                  info && calendar.maxDayTotal > 0 ? info.total / calendar.maxDayTotal : 0;
-
-                return (
-                  <button
-                    key={cell.iso}
-                    type="button"
-                    onClick={() => setDayFilter(selected ? null : cell.iso)}
-                    style={
-                      !selected && info
-                        ? {
-                            backgroundColor: `rgba(244, 63, 94, ${0.06 + intensity * 0.22})`,
-                          }
-                        : undefined
-                    }
-                    className={`flex aspect-square flex-col items-center justify-center rounded-xl border p-0.5 transition ${
-                      selected
-                        ? "border-slate-900 bg-slate-900 text-white"
-                        : "border-slate-100 hover:border-slate-300"
-                    } ${isToday && !selected ? "ring-1 ring-slate-300" : ""}`}
+              }
+            />
+            <div className="px-3 pb-3">
+              <div className="grid grid-cols-7 gap-1">
+                {WEEKDAY_SHORT.map((label) => (
+                  <div
+                    key={label}
+                    className="py-1 text-center text-[10px] font-medium uppercase tracking-wide text-slate-400"
                   >
-                    <span
-                      className={`text-xs ${
+                    {label}
+                  </div>
+                ))}
+                {calendar.cells.map((cell, index) => {
+                  if (!cell) {
+                    return <div key={`empty-${index}`} />;
+                  }
+
+                  const info = calendar.totalsByDay.get(cell.iso);
+                  const selected = dayFilter === cell.iso;
+                  const isToday = cell.iso === todayISO();
+                  const intensity =
+                    info && calendar.maxDayTotal > 0 ? info.total / calendar.maxDayTotal : 0;
+
+                  return (
+                    <button
+                      key={cell.iso}
+                      type="button"
+                      title={info ? `Total: ${formatBRL(info.total)}` : undefined}
+                      onClick={() => setDayFilter(selected ? null : cell.iso)}
+                      style={
+                        !selected && info
+                          ? {
+                              backgroundColor: `rgba(244, 63, 94, ${0.06 + intensity * 0.22})`,
+                            }
+                          : undefined
+                      }
+                      className={`flex h-9 items-center justify-center rounded-lg border text-xs transition sm:h-10 ${
+                        selected
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-100 hover:border-slate-300"
+                      } ${isToday && !selected ? "ring-1 ring-slate-300" : ""} ${
                         selected ? "text-white" : info ? "font-semibold text-slate-700" : "text-slate-400"
                       }`}
                     >
                       {cell.day}
-                    </span>
-                    {info ? (
-                      <span
-                        className={`text-[9px] leading-tight ${
-                          selected ? "text-white/80" : "text-rose-600"
-                        }`}
-                      >
-                        {shortMoney(info.total)}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        </Card>
-      ) : null}
+          </Card>
 
-      {view === "lista" ? (
-        <Card>
-          <SectionHeader
-            title="Lançamentos"
-            subtitle={`${filtered.length} itens · ${formatBRL(totalFiltered)}`}
-            action={
-              <a
-                href={buildWhatsAppLink(
-                  data?.settings.whatsapp_number ?? null,
-                  buildDailyMessage(todayISO(), todayExpenses, categories),
-                )}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700"
-              >
-                <IconWhatsApp width={14} height={14} />
-                Hoje no WhatsApp
-              </a>
-            }
-          />
-          {filtered.length === 0 ? (
-            <EmptyState message="Nenhum gasto com os filtros atuais." />
-          ) : (
-            <div className="flex flex-col gap-3 px-4 pb-4">
-              {grouped.map(([iso, items]) => {
-                const dayTotal = items.reduce((sum, item) => sum + Number(item.amount), 0);
-                return (
-                  <div key={iso}>
-                    <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-400">
-                      <span>
-                        {weekdayLabel(iso)} · {formatDateShort(iso)}
-                      </span>
-                      <span>{formatBRL(dayTotal)}</span>
-                    </div>
-                    <div className="flex flex-col divide-y divide-slate-100">
-                      {items.map((expense) => {
-                        const category = categories.find(
-                          (item) => item.id === expense.category_id,
-                        );
-                        return (
-                          <div key={expense.id} className="flex items-center gap-3 py-2.5">
-                            <span
-                              className="h-8 w-1 rounded-full"
-                              style={{ backgroundColor: category?.color ?? FALLBACK_COLOR }}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm text-slate-800">
-                                {expense.description || category?.name || "Gasto"}
-                              </p>
-                              <p className="text-[11px] text-slate-400">
-                                {category ? category.name : "Sem categoria"}
-                                {expense.payment_method ? ` · ${expense.payment_method}` : ""}
-                              </p>
-                            </div>
-                            <span className="text-sm font-medium text-slate-900">
-                              {formatBRL(Number(expense.amount))}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(expense.id)}
-                              className="rounded-lg p-1.5 text-slate-300 transition hover:bg-rose-50 hover:text-rose-500"
-                            >
-                              <IconTrash width={16} height={16} />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
+          <Card>
+            <SectionHeader
+              title="Lançamentos"
+              subtitle={`${filtered.length} lançamentos`}
+              action={
+                <a
+                  href={buildWhatsAppLink(
+                    data?.settings.whatsapp_number ?? null,
+                    buildDailyMessage(todayISO(), todayExpenses, categories),
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700"
+                >
+                  <IconWhatsApp width={14} height={14} />
+                  Hoje no WhatsApp
+                </a>
+              }
+            />
+            {filtered.length === 0 ? (
+              <EmptyState message="Nenhum gasto com os filtros atuais." />
+            ) : (
+              <div className="px-4 pb-4">
+                <div className="flex flex-col gap-3">
+                  {shownGroups.map(([iso, items]) => {
+                    const dayTotal = items.reduce((sum, item) => sum + Number(item.amount), 0);
+                    return (
+                      <div key={iso}>
+                        <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-400">
+                          <span>
+                            {weekdayLabel(iso)} · {formatDateShort(iso)}
+                          </span>
+                          <span>{formatBRL(dayTotal)}</span>
+                        </div>
+                        <div className="flex flex-col divide-y divide-slate-100">
+                          {items.map((expense) => {
+                            const category = categories.find(
+                              (item) => item.id === expense.category_id,
+                            );
+                            return (
+                              <div key={expense.id} className="flex items-center gap-3 py-2.5">
+                                <span
+                                  className="h-8 w-1 rounded-full"
+                                  style={{ backgroundColor: category?.color ?? FALLBACK_COLOR }}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-sm text-slate-800">
+                                    {expense.description || category?.name || "Gasto"}
+                                  </p>
+                                  <p className="text-[11px] text-slate-400">
+                                    {category ? category.name : "Sem categoria"}
+                                    {expense.payment_method
+                                      ? ` · ${expense.payment_method}`
+                                      : ""}
+                                  </p>
+                                </div>
+                                <span className="text-sm font-medium text-slate-900">
+                                  {formatBRL(Number(expense.amount))}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(expense.id)}
+                                  className="rounded-lg p-1.5 text-slate-300 transition hover:bg-rose-50 hover:text-rose-500"
+                                >
+                                  <IconTrash width={16} height={16} />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {hasMore ? (
+                  <button
+                    ref={sentinelRef}
+                    type="button"
+                    onClick={() =>
+                      setVisibleDays((current) => Math.min(current + PAGE_DAYS, grouped.length))
+                    }
+                    className="mt-3 w-full rounded-xl border border-dashed border-slate-200 py-2.5 text-xs font-medium text-slate-400 transition hover:border-slate-300 hover:text-slate-600"
+                  >
+                    Carregar mais ({grouped.length - visibleDays} dias)
+                  </button>
+                ) : null}
+
+                <div className="mt-4 flex items-center justify-between border-t border-slate-200 pt-3">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">
+                      {activeFilters > 0 ? "Total filtrado" : "Total do mês"}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {filtered.length} lançamentos · {daysWithExpense} dias
+                    </p>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </Card>
+                  <p className="text-lg font-semibold text-rose-600">
+                    {formatBRL(totalFiltered)}
+                  </p>
+                </div>
+              </div>
+            )}
+          </Card>
+        </>
       ) : null}
 
       {view === "analise" ? (
