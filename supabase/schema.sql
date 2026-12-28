@@ -88,6 +88,39 @@ create index if not exists daily_expenses_spent_on_idx on public.daily_expenses 
 create index if not exists monthly_entries_period_idx on public.monthly_entries (user_id, year, month);
 
 -- =========================================================================
+-- Investimentos - posições (posição + preço médio)
+-- =========================================================================
+create table if not exists public.investments (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  name text not null,
+  symbol text not null default '',
+  asset_class text not null default 'Outros',
+  institution text,
+  quantity numeric(20, 8) not null default 0,
+  avg_price numeric(20, 8) not null default 0,
+  quote_currency text not null default 'BRL' check (quote_currency in ('BRL', 'USD')),
+  note text,
+  created_at timestamptz not null default now()
+);
+
+-- =========================================================================
+-- Investimentos - histórico diário do patrimônio (evolução)
+-- =========================================================================
+create table if not exists public.investment_snapshots (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  snapshot_date date not null,
+  total_value numeric(20, 2) not null default 0,
+  total_cost numeric(20, 2) not null default 0,
+  created_at timestamptz not null default now(),
+  unique (user_id, snapshot_date)
+);
+
+create index if not exists investments_class_idx on public.investments (user_id, asset_class);
+create index if not exists investment_snapshots_date_idx on public.investment_snapshots (user_id, snapshot_date);
+
+-- =========================================================================
 -- Row Level Security
 -- =========================================================================
 alter table public.settings enable row level security;
@@ -95,6 +128,8 @@ alter table public.expense_categories enable row level security;
 alter table public.daily_expenses enable row level security;
 alter table public.recurring_bills enable row level security;
 alter table public.monthly_entries enable row level security;
+alter table public.investments enable row level security;
+alter table public.investment_snapshots enable row level security;
 
 drop policy if exists "settings_owner" on public.settings;
 create policy "settings_owner" on public.settings
@@ -114,4 +149,12 @@ create policy "recurring_bills_owner" on public.recurring_bills
 
 drop policy if exists "monthly_entries_owner" on public.monthly_entries;
 create policy "monthly_entries_owner" on public.monthly_entries
+  for all using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+drop policy if exists "investments_owner" on public.investments;
+create policy "investments_owner" on public.investments
+  for all using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+drop policy if exists "investment_snapshots_owner" on public.investment_snapshots;
+create policy "investment_snapshots_owner" on public.investment_snapshots
   for all using (user_id = auth.uid()) with check (user_id = auth.uid());

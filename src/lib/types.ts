@@ -93,3 +93,99 @@ export interface MonthSummary {
   hasData: boolean;
   beforeStart: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// Investimentos
+// ---------------------------------------------------------------------------
+export const ASSET_CLASSES: readonly string[] = [
+  "Ação",
+  "FII",
+  "ETF",
+  "Cripto",
+  "Renda Fixa",
+  "Tesouro Direto",
+  "Fundo",
+  "Previdência",
+  "Outros",
+];
+
+export const QUOTE_CURRENCIES: readonly string[] = ["BRL", "USD"];
+
+export const INSTITUTIONS: readonly string[] = [
+  "XP Investimentos",
+  "Rico",
+  "NuInvest",
+  "BTG Pactual",
+  "Clear",
+  "Inter",
+  "C6 Bank",
+  "Itaú",
+  "Bradesco",
+  "Santander",
+  "Banco do Brasil",
+  "Caixa",
+  "Genial",
+  "Terra Investimentos",
+  "Binance",
+  "Outros",
+];
+
+export const TICKER_SUGGESTIONS: readonly string[] = [
+  "PETR4.SA",
+  "VALE3.SA",
+  "ITUB4.SA",
+  "BBDC4.SA",
+  "BBAS3.SA",
+  "WEGE3.SA",
+  "B3SA3.SA",
+  "ABEV3.SA",
+  "MGLU3.SA",
+  "ELET3.SA",
+  "PRIO3.SA",
+  "SUZB3.SA",
+  "MXRF11.SA",
+  "HGLG11.SA",
+  "KNRI11.SA",
+  "XPML11.SA",
+  "VISC11.SA",
+  "BTLG11.SA",
+  "XPLG11.SA",
+  "RBRF11.SA",
+  "BOVA11.SA",
+  "IVVB11.SA",
+  "SMAL11.SA",
+  "XFIX11.SA",
+  "HASH11.SA",
+  "BOVV11.SA",
+  "BTC-USD",
+  "ETH-USD",
+  "SOL-USD",
+  "DOGE-USD",
+  "XRP-USD",
+  "ADA-USD",
+  "BNB-USD",
+  "LTC-USD",
+];
+
+export interface Investment {
+  id: string;
+  user_id: string;
+  name: string;
+  symbol: string;
+  asset_class: string;
+  institution: string | null;
+  quantity: number;
+  avg_price: number;
+  quote_currency: string;
+  note: string | null;
+  created_at: string;
+}
+
+export interface InvestmentSnapshot {
+  id: string;
+  user_id: string;
+  snapshot_date: string;
+  total_value: number;
+  total_cost: number;
+  created_at: string;
+}

@@ -11,6 +11,8 @@ import {
 import type {
   DailyExpense,
   ExpenseCategory,
+  Investment,
+  InvestmentSnapshot,
   MonthlyEntry,
   RecurringBill,
   Settings,
@@ -282,6 +284,101 @@ export async function deleteMonthlyEntry(id: string): Promise<void> {
   if (error) {
     fail("Não foi possível remover o lançamento.", error);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Investimentos
+// ---------------------------------------------------------------------------
+export async function listInvestments(): Promise<Investment[]> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("investments")
+    .select("*")
+    .order("asset_class", { ascending: true })
+    .order("name", { ascending: true });
+
+  if (error) {
+    fail("Não foi possível carregar os investimentos.", error);
+  }
+
+  return (data ?? []) as Investment[];
+}
+
+export type InvestmentInput = Omit<Investment, "id" | "user_id" | "created_at">;
+
+export async function createInvestment(input: InvestmentInput): Promise<Investment> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase.from("investments").insert(input).select("*").single();
+
+  if (error) {
+    fail("Não foi possível salvar o investimento.", error);
+  }
+
+  return data as Investment;
+}
+
+export async function updateInvestment(
+  id: string,
+  patch: Partial<InvestmentInput>,
+): Promise<Investment> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("investments")
+    .update(patch)
+    .eq("id", id)
+    .select("*")
+    .single();
+
+  if (error) {
+    fail("Não foi possível atualizar o investimento.", error);
+  }
+
+  return data as Investment;
+}
+
+export async function deleteInvestment(id: string): Promise<void> {
+  const supabase = getSupabase();
+  const { error } = await supabase.from("investments").delete().eq("id", id);
+
+  if (error) {
+    fail("Não foi possível remover o investimento.", error);
+  }
+}
+
+export async function listSnapshots(): Promise<InvestmentSnapshot[]> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("investment_snapshots")
+    .select("*")
+    .order("snapshot_date", { ascending: true });
+
+  if (error) {
+    fail("Não foi possível carregar o histórico.", error);
+  }
+
+  return (data ?? []) as InvestmentSnapshot[];
+}
+
+export async function upsertSnapshot(
+  snapshotDate: string,
+  totalValue: number,
+  totalCost: number,
+): Promise<InvestmentSnapshot> {
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("investment_snapshots")
+    .upsert(
+      { snapshot_date: snapshotDate, total_value: totalValue, total_cost: totalCost },
+      { onConflict: "user_id,snapshot_date" },
+    )
+    .select("*")
+    .single();
+
+  if (error) {
+    fail("Não foi possível guardar o histórico do dia.", error);
+  }
+
+  return data as InvestmentSnapshot;
 }
 
 // ---------------------------------------------------------------------------

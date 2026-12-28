@@ -200,6 +200,25 @@ export function IconLogout(props: IconProps) {
   );
 }
 
+export function IconBriefcase(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" />
+      <path d="M3 12h18" />
+    </Base>
+  );
+}
+
+export function IconTrendingUp(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M3 17l6-6 4 4 8-8" />
+      <path d="M17 7h4v4" />
+    </Base>
+  );
+}
+
 export function IconWhatsApp(props: IconProps) {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" {...props}>

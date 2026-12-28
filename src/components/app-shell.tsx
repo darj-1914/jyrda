@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { useAuth } from "@/lib/auth";
 import {
+  IconBriefcase,
   IconDashboard,
   IconLogout,
   IconRepeat,
@@ -17,6 +18,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: IconDashboard },
   { href: "/gastos", label: "Gastos", icon: IconWallet },
   { href: "/fixos", label: "Fixos", icon: IconRepeat },
+  { href: "/investimentos", label: "Investir", icon: IconBriefcase },
   { href: "/config", label: "Ajustes", icon: IconSettings },
 ];
 
