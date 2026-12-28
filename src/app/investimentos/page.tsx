@@ -571,7 +571,7 @@ export default function InvestimentosPage() {
 
       <Card className="grid grid-cols-2 gap-2 p-3">
         <Stat label="Patrimônio" value={formatBRL(totalValue)} />
-        <Stat label="Investido" value={totalCost > 0 ? formatBRL(totalCost) : "—"} />
+        <Stat label="Diversificação" value={`${metrics.diversificationScore}/100`} />
         <Stat
           label="Rentabilidade"
           value={
