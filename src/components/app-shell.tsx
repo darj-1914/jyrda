@@ -31,12 +31,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div id="app-shell" className="min-h-screen">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-3xl items-center justify-between px-4">
-          <Link href="/" className="text-lg font-semibold tracking-tight text-slate-900">
+        <div className="mx-auto flex h-14 max-w-3xl items-center justify-between gap-3 px-4">
+          <Link href="/" className="shrink-0 text-lg font-semibold tracking-tight text-slate-900">
             jyrda
           </Link>
 
-          <nav className="hidden items-center gap-1 md:flex">
+          <nav className="hidden items-center gap-0.5 md:flex">
             {NAV_ITEMS.map((item) => {
               const active = pathname === item.href;
               const Icon = item.icon;
@@ -44,7 +44,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[13px] transition ${
                     active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
                   }`}
                 >
@@ -59,9 +59,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             type="button"
             onClick={() => signOut()}
             title={session?.user.email ?? "Sair"}
-            className="inline-flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-sm text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl px-2 py-1.5 text-sm text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
           >
-            <span className="hidden max-w-[140px] truncate text-xs sm:inline">
+            <span className="hidden max-w-[140px] truncate text-xs lg:inline">
               {session?.user.email}
             </span>
             <IconLogout width={18} height={18} />
