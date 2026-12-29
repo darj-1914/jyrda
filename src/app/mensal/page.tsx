@@ -111,6 +111,72 @@ export default function MensalPage() {
   const capitalAtual = mesAtual?.saldoFinal ?? 0;
   const resultadoMes = mesAtual?.lucro ?? 0;
 
+  const horizonte = useMemo(() => {
+    if (summaries.length === 0) {
+      return null;
+    }
+
+    const ultimo = summaries[summaries.length - 1];
+    return { year: ultimo.year, month: ultimo.month };
+  }, [summaries]);
+
+  async function criarLancamento(
+    base: { year: number; month: number },
+    payload: { kind: EntryKind; name: string; amount: number; due_day: number | null },
+    scope: "one" | "forward",
+  ) {
+    const alvos: Array<{ year: number; month: number }> = [{ year: base.year, month: base.month }];
+
+    if (scope === "forward" && horizonte) {
+      let year = base.year;
+      let month = base.month + 1;
+
+      while (year < horizonte.year || (year === horizonte.year && month <= horizonte.month)) {
+        alvos.push({ year, month });
+        month += 1;
+
+        if (month > 12) {
+          month = 1;
+          year += 1;
+        }
+      }
+    }
+
+    await Promise.all(
+      alvos.map((alvo) =>
+        createMonthlyEntry({
+          year: alvo.year,
+          month: alvo.month,
+          kind: payload.kind,
+          name: payload.name,
+          amount: payload.amount,
+          due_day: payload.due_day,
+          category: null,
+          sort_order: 0,
+          active: true,
+        }),
+      ),
+    );
+
+    await reload();
+  }
+
+  async function excluirLancamentos(entry: MonthlyEntry, scope: "one" | "forward") {
+    const alvos =
+      scope === "forward"
+        ? (data?.entries ?? []).filter(
+            (item) =>
+              item.name === entry.name &&
+              item.kind === entry.kind &&
+              item.year * 12 + item.month >= entry.year * 12 + entry.month,
+          )
+        : [entry];
+
+    await Promise.all(alvos.map((item) => deleteMonthlyEntry(item.id)));
+
+    await reload();
+  }
+
   async function salvarEntradas(valor: number) {
     await updateSettings({ monthly_income: valor });
     await reload();
@@ -264,6 +330,11 @@ export default function MensalPage() {
                   : `${summary.year}-${summary.month}`,
               )
             }
+            horizonte={horizonte}
+            onCreate={(payload, scope) =>
+              criarLancamento({ year: summary.year, month: summary.month }, payload, scope)
+            }
+            onDelete={excluirLancamentos}
             onChanged={reload}
           />
         ))}
@@ -278,6 +349,9 @@ function MonthCard({
   whatsappNumber,
   expanded,
   onToggle,
+  horizonte,
+  onCreate,
+  onDelete,
   onChanged,
 }: {
   summary: MonthSummary;
@@ -285,6 +359,12 @@ function MonthCard({
   whatsappNumber: string | null;
   expanded: boolean;
   onToggle: () => void;
+  horizonte: { year: number; month: number } | null;
+  onCreate: (
+    payload: { kind: EntryKind; name: string; amount: number; due_day: number | null },
+    scope: "one" | "forward",
+  ) => void | Promise<void>;
+  onDelete: (entry: MonthlyEntry, scope: "one" | "forward") => void | Promise<void>;
   onChanged: () => void | Promise<void>;
 }) {
   const [kind, setKind] = useState<EntryKind>("despesa");
@@ -298,7 +378,7 @@ function MonthCard({
   const despesas = summary.entries.filter((entry) => entry.kind === "despesa");
   const receitas = summary.entries.filter((entry) => entry.kind === "receita");
 
-  async function handleAdd() {
+  async function handleAdd(scope: "one" | "forward") {
     const parsed = parseAmount(amount);
 
     if (!name.trim() || parsed <= 0) {
@@ -308,21 +388,13 @@ function MonthCard({
     setBusy(true);
 
     try {
-      await createMonthlyEntry({
-        year: summary.year,
-        month: summary.month,
-        kind,
-        name: name.trim(),
-        amount: parsed,
-        due_day: dueDay ? Number(dueDay) : null,
-        category: null,
-        sort_order: 0,
-        active: true,
-      });
+      await onCreate(
+        { kind, name: name.trim(), amount: parsed, due_day: dueDay ? Number(dueDay) : null },
+        scope,
+      );
       setName("");
       setAmount("");
       setDueDay("");
-      await onChanged();
     } finally {
       setBusy(false);
     }
@@ -379,10 +451,20 @@ function MonthCard({
 
           <div className="mt-4 flex flex-col gap-3">
             {receitas.length > 0 ? (
-              <EntryGroup label="Entradas" entries={receitas} onChanged={onChanged} />
+              <EntryGroup
+                label="Entradas"
+                entries={receitas}
+                onDelete={onDelete}
+                onChanged={onChanged}
+              />
             ) : null}
             {despesas.length > 0 ? (
-              <EntryGroup label="Pagamentos" entries={despesas} onChanged={onChanged} />
+              <EntryGroup
+                label="Pagamentos"
+                entries={despesas}
+                onDelete={onDelete}
+                onChanged={onChanged}
+              />
             ) : null}
             {summary.entries.length === 0 ? (
               <EmptyState message="Nenhum lançamento neste mês." />
@@ -410,15 +492,24 @@ function MonthCard({
               />
               <TextInput
                 placeholder="Valor"
+                className="col-span-2"
                 inputMode="decimal"
                 value={amount}
                 onChange={(event) => setAmount(event.target.value)}
               />
-              <Button onClick={handleAdd} disabled={busy}>
+              <Button className="col-span-2" onClick={() => handleAdd("one")} disabled={busy}>
                 <IconPlus width={16} height={16} />
-                Adicionar
+                Adicionar só este mês
               </Button>
             </div>
+            <button
+              type="button"
+              onClick={() => handleAdd("forward")}
+              disabled={busy || !horizonte}
+              className="mt-2 w-full text-center text-xs font-medium text-slate-500 underline-offset-2 transition hover:text-slate-800 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Adicionar também a este e aos próximos meses
+            </button>
           </div>
 
           <div className="mt-3 flex justify-end">
@@ -441,10 +532,12 @@ function MonthCard({
 function EntryGroup({
   label,
   entries,
+  onDelete,
   onChanged,
 }: {
   label: string;
   entries: MonthlyEntry[];
+  onDelete: (entry: MonthlyEntry, scope: "one" | "forward") => void | Promise<void>;
   onChanged: () => void | Promise<void>;
 }) {
   return (
@@ -452,16 +545,25 @@ function EntryGroup({
       <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
       <div className="flex flex-col divide-y divide-slate-100">
         {entries.map((entry) => (
-          <EntryRow key={entry.id} entry={entry} onChanged={onChanged} />
+          <EntryRow key={entry.id} entry={entry} onDelete={onDelete} onChanged={onChanged} />
         ))}
       </div>
     </div>
   );
 }
 
-function EntryRow({ entry, onChanged }: { entry: MonthlyEntry; onChanged: () => void | Promise<void> }) {
+function EntryRow({
+  entry,
+  onDelete,
+  onChanged,
+}: {
+  entry: MonthlyEntry;
+  onDelete: (entry: MonthlyEntry, scope: "one" | "forward") => void | Promise<void>;
+  onChanged: () => void | Promise<void>;
+}) {
   const [value, setValue] = useState(String(entry.amount));
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const ativo = entry.active !== false;
 
   async function commit() {
@@ -481,67 +583,92 @@ function EntryRow({ entry, onChanged }: { entry: MonthlyEntry; onChanged: () => 
     }
   }
 
-  async function handleDelete() {
-    await deleteMonthlyEntry(entry.id);
-    await onChanged();
-  }
-
   async function handleToggle() {
     await updateMonthlyEntry(entry.id, { active: !entry.active });
     await onChanged();
   }
 
   return (
-    <div className={`flex items-center gap-2 py-2 ${ativo ? "" : "opacity-60"}`}>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <p
-            className={`truncate text-sm ${
-              ativo ? "text-slate-800" : "text-slate-400 line-through"
-            }`}
-          >
-            {entry.name}
-          </p>
-          {ativo ? null : (
-            <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
-              inativo
-            </span>
-          )}
+    <div className={ativo ? "" : "opacity-60"}>
+      <div className="flex items-center gap-2 py-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <p
+              className={`truncate text-sm ${
+                ativo ? "text-slate-800" : "text-slate-400 line-through"
+              }`}
+            >
+              {entry.name}
+            </p>
+            {ativo ? null : (
+              <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+                inativo
+              </span>
+            )}
+          </div>
+          {entry.due_day ? (
+            <span className="text-[11px] text-slate-400">dia {formatDay(entry.due_day)}</span>
+          ) : null}
         </div>
-        {entry.due_day ? (
-          <span className="text-[11px] text-slate-400">dia {formatDay(entry.due_day)}</span>
-        ) : null}
+        <input
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.currentTarget.blur();
+            }
+          }}
+          inputMode="decimal"
+          disabled={saving}
+          className={`w-24 rounded-lg border border-transparent bg-slate-50 px-2 py-1 text-right text-sm outline-none focus:border-slate-300 focus:bg-white ${
+            ativo ? "text-slate-900" : "text-slate-400"
+          }`}
+        />
+        <button
+          type="button"
+          onClick={handleToggle}
+          title={ativo ? "Desativar (não soma)" : "Reativar"}
+          className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-500"
+        >
+          {ativo ? <IconEyeOff width={16} height={16} /> : <IconEye width={16} height={16} />}
+        </button>
+        <button
+          type="button"
+          onClick={() => setConfirmDelete((current) => !current)}
+          title="Excluir"
+          className="rounded-lg p-1.5 text-slate-300 transition hover:bg-rose-50 hover:text-rose-500"
+        >
+          <IconTrash width={16} height={16} />
+        </button>
       </div>
-      <input
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.currentTarget.blur();
-          }
-        }}
-        inputMode="decimal"
-        disabled={saving}
-        className={`w-24 rounded-lg border border-transparent bg-slate-50 px-2 py-1 text-right text-sm outline-none focus:border-slate-300 focus:bg-white ${
-          ativo ? "text-slate-900" : "text-slate-400"
-        }`}
-      />
-      <button
-        type="button"
-        onClick={handleToggle}
-        title={ativo ? "Desativar (não soma)" : "Reativar"}
-        className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-500"
-      >
-        {ativo ? <IconEyeOff width={16} height={16} /> : <IconEye width={16} height={16} />}
-      </button>
-      <button
-        type="button"
-        onClick={handleDelete}
-        className="rounded-lg p-1.5 text-slate-300 transition hover:bg-rose-50 hover:text-rose-500"
-      >
-        <IconTrash width={16} height={16} />
-      </button>
+      {confirmDelete ? (
+        <div className="flex flex-wrap items-center justify-end gap-1.5 pb-2">
+          <span className="mr-auto text-[11px] text-slate-400">Excluir também dos próximos?</span>
+          <button
+            type="button"
+            onClick={() => onDelete(entry, "one")}
+            className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-50"
+          >
+            Só este mês
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(entry, "forward")}
+            className="rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-medium text-rose-600 transition hover:bg-rose-50"
+          >
+            Este e os seguintes
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmDelete(false)}
+            title="Cancelar"
+            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100"
+          >
+            <IconX width={14} height={14} />
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

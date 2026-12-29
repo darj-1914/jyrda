@@ -254,7 +254,7 @@ export default function DashboardPage() {
         <p className="text-xs text-slate-500">{dataLabel}</p>
       </div>
 
-      <Card className="bg-slate-900 p-5 text-white">
+      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 text-white shadow-sm">
         <div className="flex items-center justify-between gap-2">
           <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
             Patrimônio investido
@@ -307,7 +307,7 @@ export default function DashboardPage() {
             </p>
           </div>
         </div>
-      </Card>
+      </section>
 
       <div className="grid gap-4 md:grid-cols-2">
         <SectionCard title="Fluxo do mês" href="/mensal" icon={IconCalendar}>
