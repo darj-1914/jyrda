@@ -9,6 +9,7 @@ import {
   updateRecurringBill,
   type RecurringBillInput,
 } from "@/lib/api";
+import { nextDueGroup } from "@/lib/dashboard";
 import { MONTH_NAMES, formatBRL, formatDay, parseAmount } from "@/lib/format";
 import { BILL_CATEGORIES, PAYMENT_METHODS, type Periodicity, type RecurringBill } from "@/lib/types";
 import { useLoader } from "@/lib/use-loader";
@@ -120,11 +121,7 @@ export default function FixosPage() {
     [ordered],
   );
 
-  const nextBill = useMemo(() => {
-    const todayDay = new Date().getDate();
-    const withDay = ordered.filter((bill) => bill.active && bill.due_day !== null);
-    return withDay.find((bill) => (bill.due_day ?? 0) >= todayDay) ?? withDay[0] ?? null;
-  }, [ordered]);
+  const nextDue = useMemo(() => nextDueGroup(bills, new Date().getDate()), [bills]);
 
   const porDia = useMemo(() => {
     const mapa = new Map<number, RecurringBill[]>();
@@ -224,17 +221,21 @@ export default function FixosPage() {
         ) : null}
       </Card>
 
-      {nextBill ? (
-        <Card className="flex items-center justify-between gap-3 px-4 py-3">
-          <div>
+      {nextDue ? (
+        <Card className="px-4 py-3">
+          <div className="flex items-center justify-between gap-3">
             <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
               Próximo vencimento
             </p>
-            <p className="text-sm font-semibold text-slate-900">{nextBill.name}</p>
+            <p className="text-sm font-semibold text-slate-900">dia {formatDay(nextDue.day)}</p>
           </div>
-          <div className="text-right">
-            <p className="text-sm font-semibold text-slate-900">dia {formatDay(nextBill.due_day)}</p>
-            <ValorGasto bill={nextBill} className="text-xs" />
+          <div className="mt-1 flex flex-col divide-y divide-slate-100">
+            {nextDue.bills.map((bill) => (
+              <div key={bill.id} className="flex items-center justify-between gap-2 py-1.5">
+                <p className="min-w-0 truncate text-sm text-slate-800">{bill.name}</p>
+                <ValorGasto bill={bill} className="shrink-0 text-sm" />
+              </div>
+            ))}
           </div>
         </Card>
       ) : null}

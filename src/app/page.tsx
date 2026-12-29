@@ -11,7 +11,7 @@ import {
   listMonthlyEntries,
   listRecurringBills,
 } from "@/lib/api";
-import { buildMonthSummaries } from "@/lib/dashboard";
+import { buildMonthSummaries, nextDueGroup } from "@/lib/dashboard";
 import { buildPositions, type Position } from "@/lib/portfolio";
 import { fetchQuotes, type Quote } from "@/lib/quotes";
 import {
@@ -230,12 +230,8 @@ export default function DashboardPage() {
     const anual = ativos
       .filter((bill) => bill.periodicity === "anual")
       .reduce((sum, bill) => sum + Number(bill.amount), 0);
-    const comDia = (data?.bills ?? [])
-      .filter((bill) => bill.active && bill.due_day !== null)
-      .sort((a, b) => (a.due_day ?? 0) - (b.due_day ?? 0));
-    const proxima = comDia.find((bill) => (bill.due_day ?? 0) >= todayDay) ?? comDia[0] ?? null;
 
-    return { total: mensal + anual / 12, proxima };
+    return { total: mensal + anual / 12, proximo: nextDueGroup(data?.bills ?? [], todayDay) };
   }, [data, todayDay]);
 
   const recentes = (data?.movements ?? []).slice(0, RECENT_MOVEMENTS);
@@ -367,21 +363,29 @@ export default function DashboardPage() {
             {formatBRL(fixos.total)}
             <span className="text-sm font-normal text-slate-400">/mês</span>
           </p>
-          {fixos.proxima ? (
-            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
-              <div className="min-w-0">
+          {fixos.proximo ? (
+            <div className="mt-3 rounded-xl bg-slate-50 px-3 py-2">
+              <div className="flex items-center justify-between gap-2">
                 <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
                   Próximo vencimento
                 </p>
-                <p className="truncate text-sm text-slate-800">{fixos.proxima.name}</p>
+                <p className="text-xs font-semibold text-slate-900">
+                  dia {formatDay(fixos.proximo.day)}
+                </p>
               </div>
-              <div className="shrink-0 text-right">
-                <p className="text-sm font-semibold text-slate-900">
-                  dia {formatDay(fixos.proxima.due_day)}
-                </p>
-                <p className="text-xs text-slate-500">
-                  {fixos.proxima.variable ? "variável" : formatBRL(Number(fixos.proxima.amount))}
-                </p>
+              <div className="mt-1 flex flex-col divide-y divide-slate-200/70">
+                {fixos.proximo.bills.map((bill) => (
+                  <div key={bill.id} className="flex items-center justify-between gap-2 py-1">
+                    <p className="min-w-0 truncate text-xs text-slate-700">{bill.name}</p>
+                    <p className="shrink-0 text-xs font-medium text-slate-900">
+                      {bill.variable ? (
+                        <span className="text-blue-400">variável</span>
+                      ) : (
+                        formatBRL(Number(bill.amount))
+                      )}
+                    </p>
+                  </div>
+                ))}
               </div>
             </div>
           ) : null}

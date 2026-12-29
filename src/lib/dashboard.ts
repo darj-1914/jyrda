@@ -1,4 +1,4 @@
-import type { MonthlyEntry, MonthSummary, Settings } from "./types";
+import type { MonthlyEntry, MonthSummary, RecurringBill, Settings } from "./types";
 
 function isBefore(year: number, month: number, refYear: number, refMonth: number): boolean {
   if (year < refYear) {
@@ -81,4 +81,23 @@ export function monthlyTotal(bills: Array<{ amount: number; periodicity: string 
 
     return total + Number(bill.amount);
   }, 0);
+}
+
+export interface DueGroup {
+  day: number;
+  bills: RecurringBill[];
+}
+
+export function nextDueGroup(bills: RecurringBill[], todayDay: number): DueGroup | null {
+  const comDia = bills
+    .filter((bill) => bill.active && bill.due_day !== null)
+    .sort((a, b) => (a.due_day ?? 0) - (b.due_day ?? 0));
+
+  if (comDia.length === 0) {
+    return null;
+  }
+
+  const dia = comDia.find((bill) => (bill.due_day ?? 0) >= todayDay)?.due_day ?? comDia[0].due_day;
+
+  return { day: dia as number, bills: comDia.filter((bill) => bill.due_day === dia) };
 }
