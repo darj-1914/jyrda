@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useAuth } from "@/lib/auth";
 import {
   IconBriefcase,
+  IconCalendar,
   IconDashboard,
   IconLogout,
   IconRepeat,
@@ -16,6 +17,7 @@ import { LoginScreen, SetupNotice } from "./login";
 
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: IconDashboard },
+  { href: "/mensal", label: "Mensal", icon: IconCalendar },
   { href: "/gastos", label: "Gastos", icon: IconWallet },
   { href: "/fixos", label: "Fixos", icon: IconRepeat },
   { href: "/investimentos", label: "Investir", icon: IconBriefcase },

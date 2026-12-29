@@ -1,77 +1,182 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  createMonthlyEntry,
-  deleteMonthlyEntry,
   ensureSettings,
-  importSeedData,
+  listCategories,
+  listDailyExpenses,
+  listInvestments,
+  listMovements,
   listMonthlyEntries,
-  updateMonthlyEntry,
-  updateSettings,
+  listRecurringBills,
 } from "@/lib/api";
 import { buildMonthSummaries } from "@/lib/dashboard";
-import { MONTH_NAMES, formatBRL, formatDay, parseAmount } from "@/lib/format";
-import type { EntryKind, MonthlyEntry, MonthSummary, Settings } from "@/lib/types";
-import { useLoader } from "@/lib/use-loader";
-import { buildMonthMessage, buildWhatsAppLink } from "@/lib/whatsapp";
-import { Button, Card, EmptyState, Select, Stat, TextInput } from "@/components/ui";
+import { buildPositions, type Position } from "@/lib/portfolio";
+import { fetchQuotes, type Quote } from "@/lib/quotes";
 import {
-  IconChevronLeft,
-  IconChevronRight,
-  IconEye,
-  IconEyeOff,
-  IconPlus,
-  IconSettings,
-  IconTrash,
-  IconWhatsApp,
-  IconX,
+  MONTH_NAMES,
+  daysInMonth,
+  formatBRL,
+  formatDateShort,
+  formatDay,
+  toISO,
+  todayISO,
+  weekdayLabel,
+} from "@/lib/format";
+import type {
+  DailyExpense,
+  ExpenseCategory,
+  Investment,
+  MonthlyEntry,
+  Movement,
+  RecurringBill,
+  Settings,
+} from "@/lib/types";
+import { useLoader } from "@/lib/use-loader";
+import { Card, Stat } from "@/components/ui";
+import {
+  IconBriefcase,
+  IconCalendar,
+  IconRepeat,
+  IconWallet,
 } from "@/components/icons";
 
-interface DashboardData {
+interface OverviewData {
   settings: Settings;
   entries: MonthlyEntry[];
+  investments: Investment[];
+  bills: RecurringBill[];
+  movements: Movement[];
+  categories: ExpenseCategory[];
+  monthExpenses: DailyExpense[];
+  prevExpenses: DailyExpense[];
 }
 
-type MonthState = "past" | "current" | "future";
+const MOVEMENT_TONES: Record<string, string> = {
+  Aporte: "bg-emerald-50 text-emerald-600",
+  Entrada: "bg-emerald-50 text-emerald-600",
+  Compra: "bg-sky-50 text-sky-600",
+  Transferência: "bg-indigo-50 text-indigo-600",
+  Resgate: "bg-amber-50 text-amber-600",
+  Venda: "bg-rose-50 text-rose-600",
+  Saída: "bg-rose-50 text-rose-600",
+};
 
-function getMonthState(
-  year: number,
-  month: number,
-  currentYear: number,
-  currentMonth: number,
-): MonthState {
-  if (year === currentYear && month === currentMonth) {
-    return "current";
-  }
+const RECENT_MOVEMENTS = 5;
 
-  if (year < currentYear || (year === currentYear && month < currentMonth)) {
-    return "past";
-  }
-
-  return "future";
+function signed(value: number): string {
+  return `${value >= 0 ? "+" : ""}${formatBRL(value)}`;
 }
 
 export default function DashboardPage() {
   const now = new Date();
   const currentYear = now.getFullYear();
   const currentMonth = now.getMonth() + 1;
-  const [displayYear, setDisplayYear] = useState(currentYear);
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [importing, setImporting] = useState(false);
-  const [configOpen, setConfigOpen] = useState(false);
+  const todayDay = now.getDate();
 
-  const { data, loading, error, reload } = useLoader<DashboardData>(async () => {
-    const [settings, entries] = await Promise.all([ensureSettings(), listMonthlyEntries()]);
-    return { settings, entries };
+  const { data, loading, error } = useLoader<OverviewData>(async () => {
+    const monthFrom = toISO(new Date(currentYear, currentMonth - 1, 1));
+    const monthTo = toISO(
+      new Date(currentYear, currentMonth - 1, daysInMonth(currentYear, currentMonth)),
+    );
+    const prevFrom = toISO(new Date(currentYear, currentMonth - 2, 1));
+    const prevTo = toISO(
+      new Date(currentYear, currentMonth - 2, daysInMonth(currentYear, currentMonth - 1)),
+    );
+
+    const [settings, entries, investments, bills, movements, categories, monthExpenses, prevExpenses] =
+      await Promise.all([
+        ensureSettings(),
+        listMonthlyEntries(),
+        listInvestments(),
+        listRecurringBills(),
+        listMovements(),
+        listCategories(),
+        listDailyExpenses(monthFrom, monthTo),
+        listDailyExpenses(prevFrom, prevTo),
+      ]);
+
+    return {
+      settings,
+      entries,
+      investments,
+      bills,
+      movements,
+      categories,
+      monthExpenses,
+      prevExpenses,
+    };
   }, []);
+
+  const [quotes, setQuotes] = useState<Record<string, Quote>>({});
+
+  const symbolsKey = useMemo(
+    () => (data?.investments ?? []).map((item) => item.symbol).filter(Boolean).join(","),
+    [data],
+  );
+
+  useEffect(() => {
+    let active = true;
+
+    async function run() {
+      if (!symbolsKey) {
+        setQuotes({});
+        return;
+      }
+
+      try {
+        const result = await fetchQuotes(symbolsKey.split(","));
+
+        if (active) {
+          setQuotes(result.quotes);
+        }
+      } catch {
+        // Mantém as cotações anteriores em caso de falha.
+      }
+    }
+
+    run();
+
+    return () => {
+      active = false;
+    };
+  }, [symbolsKey]);
+
+  const portfolio = useMemo(() => {
+    const positions = buildPositions(data?.investments ?? [], quotes);
+    const totalValue = positions.reduce((sum, item) => sum + item.value, 0);
+    const totalCost = positions.reduce((sum, item) => sum + (item.costKnown ? item.cost : 0), 0);
+    const totalProfit = positions.reduce((sum, item) => sum + (item.profit ?? 0), 0);
+    const dayChange = positions.reduce((sum, item) => sum + item.dayChange, 0);
+    const prevValue = totalValue - dayChange;
+    const rated = positions.filter(
+      (item): item is Position & { profit: number; profitPct: number } => item.profitPct !== null,
+    );
+    const best = [...rated].sort((a, b) => b.profitPct - a.profitPct)[0] ?? null;
+    const worstSorted = [...rated].sort((a, b) => a.profitPct - b.profitPct);
+    const worst =
+      best && worstSorted[0] && worstSorted[0].investment.id !== best.investment.id
+        ? worstSorted[0]
+        : null;
+
+    return {
+      totalValue,
+      totalProfit,
+      totalProfitPct: totalCost > 0 ? (totalProfit / totalCost) * 100 : 0,
+      dayChange,
+      dayChangePct: prevValue > 0 ? (dayChange / prevValue) * 100 : 0,
+      best,
+      worst,
+    };
+  }, [data, quotes]);
 
   const summaries = useMemo(() => {
     if (!data) {
       return [];
     }
 
-    const years = new Set<number>([currentYear, currentYear + 1, displayYear]);
+    const years = new Set<number>([currentYear]);
     data.entries.forEach((entry) => years.add(entry.year));
 
     if (data.settings.opening_balance_year) {
@@ -79,62 +184,61 @@ export default function DashboardPage() {
     }
 
     const minYear = Math.min(...years);
-    const maxYear = Math.max(...years);
     const range: number[] = [];
 
-    for (let year = minYear; year <= maxYear; year += 1) {
+    for (let year = minYear; year <= currentYear; year += 1) {
       range.push(year);
     }
 
     return buildMonthSummaries(data.entries, data.settings, range);
-  }, [data, currentYear, displayYear]);
+  }, [data, currentYear]);
 
-  const yearSummaries = useMemo(
-    () => summaries.filter((summary) => summary.year === displayYear),
-    [summaries, displayYear],
+  const mesAtual = summaries.find(
+    (summary) => summary.year === currentYear && summary.month === currentMonth,
   );
-
-  const yearTotals = useMemo(() => {
-    const despesas = yearSummaries.reduce((total, item) => total + item.despesas, 0);
-    const receitas = yearSummaries.reduce((total, item) => total + item.receitas, 0);
-
-    return { despesas, receitas, lucro: receitas - despesas };
-  }, [yearSummaries]);
-
-  const mesAtual = useMemo(
-    () =>
-      summaries.find((summary) => summary.year === currentYear && summary.month === currentMonth) ??
-      null,
-    [summaries, currentYear, currentMonth],
-  );
-
   const capitalAtual = mesAtual?.saldoFinal ?? 0;
   const resultadoMes = mesAtual?.lucro ?? 0;
 
-  async function salvarEntradas(valor: number) {
-    await updateSettings({ monthly_income: valor });
-    await reload();
-  }
+  const gastos = useMemo(() => {
+    const total = (data?.monthExpenses ?? []).reduce((sum, item) => sum + Number(item.amount), 0);
+    const totalPrev = (data?.prevExpenses ?? []).reduce((sum, item) => sum + Number(item.amount), 0);
+    const map = new Map<string, number>();
 
-  async function salvarCapital(valor: number) {
-    await updateSettings({
-      opening_balance: valor,
-      opening_balance_year: currentYear,
-      opening_balance_month: currentMonth,
+    (data?.monthExpenses ?? []).forEach((expense) => {
+      const key = expense.category_id ?? "__none__";
+      map.set(key, (map.get(key) ?? 0) + Number(expense.amount));
     });
-    await reload();
-  }
 
-  async function handleImport() {
-    setImporting(true);
+    const [topKey, topValue] = [...map.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
+    const topCategory = topKey
+      ? (data?.categories.find((item) => item.id === topKey)?.name ?? "Sem categoria")
+      : null;
 
-    try {
-      await importSeedData();
-      await reload();
-    } finally {
-      setImporting(false);
-    }
-  }
+    return {
+      total,
+      deltaPct: totalPrev > 0 ? ((total - totalPrev) / totalPrev) * 100 : null,
+      mediaDia: total / Math.max(todayDay, 1),
+      topCategory: topCategory ? { name: topCategory, value: topValue ?? 0 } : null,
+    };
+  }, [data, todayDay]);
+
+  const fixos = useMemo(() => {
+    const ativos = (data?.bills ?? []).filter((bill) => bill.active && !bill.variable);
+    const mensal = ativos
+      .filter((bill) => bill.periodicity === "mensal")
+      .reduce((sum, bill) => sum + Number(bill.amount), 0);
+    const anual = ativos
+      .filter((bill) => bill.periodicity === "anual")
+      .reduce((sum, bill) => sum + Number(bill.amount), 0);
+    const comDia = (data?.bills ?? [])
+      .filter((bill) => bill.active && bill.due_day !== null)
+      .sort((a, b) => (a.due_day ?? 0) - (b.due_day ?? 0));
+    const proxima = comDia.find((bill) => (bill.due_day ?? 0) >= todayDay) ?? comDia[0] ?? null;
+
+    return { total: mensal + anual / 12, proxima };
+  }, [data, todayDay]);
+
+  const recentes = (data?.movements ?? []).slice(0, RECENT_MOVEMENTS);
 
   if (loading) {
     return <p className="py-10 text-center text-sm text-slate-400">Carregando...</p>;
@@ -144,496 +248,206 @@ export default function DashboardPage() {
     return <p className="py-10 text-center text-sm text-rose-600">{error}</p>;
   }
 
-  const isEmpty = (data?.entries.length ?? 0) === 0;
+  const dayUp = portfolio.dayChange >= 0;
+  const dataLabel = `${weekdayLabel(todayISO())}, ${todayDay} de ${MONTH_NAMES[currentMonth - 1]}`;
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">Dashboard</h1>
-          <p className="text-xs text-slate-500">Contas e saldo por mês.</p>
-        </div>
-        <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-1 py-1">
-          <button
-            type="button"
-            onClick={() => setDisplayYear((year) => year - 1)}
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
-          >
-            <IconChevronLeft width={16} height={16} />
-          </button>
-          <span className="min-w-[52px] text-center text-sm font-semibold text-slate-900">
-            {displayYear}
-          </span>
-          <button
-            type="button"
-            onClick={() => setDisplayYear((year) => year + 1)}
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
-          >
-            <IconChevronRight width={16} height={16} />
-          </button>
-        </div>
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-slate-900">Resumo</h1>
+        <p className="text-xs text-slate-500">{dataLabel}</p>
       </div>
 
-      {isEmpty ? (
-        <Card className="p-5">
-          <p className="text-sm font-medium text-slate-900">Trazer os dados da sua planilha</p>
-          <p className="mt-1 text-xs text-slate-500">
-            Importa as contas de 2026 e 2027, as assinaturas, os dias de pagamento e as categorias.
-            Você pode editar tudo depois.
-          </p>
-          <Button className="mt-3" onClick={handleImport} disabled={importing}>
-            {importing ? "Importando..." : "Importar dados"}
-          </Button>
-        </Card>
-      ) : null}
-
-      <Card className="p-4">
-        <div className="flex items-start justify-between gap-2">
+      <Card className="bg-slate-900 p-5 text-white">
+        <div className="flex items-center justify-between gap-2">
           <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-            Capital até hoje
+            Patrimônio investido
           </p>
-          <button
-            type="button"
-            onClick={() => setConfigOpen(true)}
-            title="Configurar capital e entradas"
-            className="-m-1 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
-          >
-            <IconSettings width={16} height={16} />
-          </button>
-        </div>
-        <p
-          className={`mt-1 text-3xl font-semibold tracking-tight ${
-            capitalAtual >= 0 ? "text-slate-900" : "text-rose-600"
-          }`}
-        >
-          {formatBRL(capitalAtual)}
-        </p>
-        <p className="text-xs text-slate-500">
-          Acumulado até {MONTH_NAMES[currentMonth - 1]}/{currentYear} · entradas − pagamentos
-        </p>
-
-        <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3">
-          <Stat label="Entradas do mês" value={formatBRL(mesAtual?.receitas ?? 0)} tone="positive" />
-          <Stat label="Pagamentos do mês" value={formatBRL(mesAtual?.despesas ?? 0)} tone="negative" />
-          <Stat
-            label="Resultado do mês"
-            value={formatBRL(resultadoMes)}
-            tone={resultadoMes >= 0 ? "positive" : "negative"}
-          />
-        </div>
-      </Card>
-
-      {configOpen ? (
-        <CapitalConfigModal
-          entradas={data?.settings.monthly_income ?? 0}
-          capital={data?.settings.opening_balance ?? 0}
-          capitalLabel={`Capital base (${MONTH_NAMES[currentMonth - 1]}/${currentYear})`}
-          onSaveEntradas={salvarEntradas}
-          onSaveCapital={salvarCapital}
-          onClose={() => setConfigOpen(false)}
-        />
-      ) : null}
-
-      <Card className="p-3">
-        <p className="px-1 pb-2 text-[11px] font-medium uppercase tracking-wide text-slate-400">
-          Ano {displayYear}
-        </p>
-        <div className="grid grid-cols-3 gap-2">
-          <Stat label="Entradas" value={formatBRL(yearTotals.receitas)} tone="positive" />
-          <Stat label="Pagamentos" value={formatBRL(yearTotals.despesas)} tone="negative" />
-          <Stat
-            label="Resultado"
-            value={formatBRL(yearTotals.lucro)}
-            tone={yearTotals.lucro >= 0 ? "positive" : "negative"}
-          />
-        </div>
-      </Card>
-
-      <div className="flex flex-col gap-2">
-        {yearSummaries.map((summary) => (
-          <MonthCard
-            key={`${summary.year}-${summary.month}`}
-            summary={summary}
-            state={getMonthState(summary.year, summary.month, currentYear, currentMonth)}
-            whatsappNumber={data?.settings.whatsapp_number ?? null}
-            expanded={expanded === `${summary.year}-${summary.month}`}
-            onToggle={() =>
-              setExpanded((current) =>
-                current === `${summary.year}-${summary.month}`
-                  ? null
-                  : `${summary.year}-${summary.month}`,
-              )
-            }
-            onChanged={reload}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function MonthCard({
-  summary,
-  state,
-  whatsappNumber,
-  expanded,
-  onToggle,
-  onChanged,
-}: {
-  summary: MonthSummary;
-  state: MonthState;
-  whatsappNumber: string | null;
-  expanded: boolean;
-  onToggle: () => void;
-  onChanged: () => void | Promise<void>;
-}) {
-  const [kind, setKind] = useState<EntryKind>("despesa");
-  const [name, setName] = useState("");
-  const [amount, setAmount] = useState("");
-  const [dueDay, setDueDay] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const isCurrent = state === "current";
-  const isPast = state === "past";
-  const despesas = summary.entries.filter((entry) => entry.kind === "despesa");
-  const receitas = summary.entries.filter((entry) => entry.kind === "receita");
-
-  async function handleAdd() {
-    const parsed = parseAmount(amount);
-
-    if (!name.trim() || parsed <= 0) {
-      return;
-    }
-
-    setBusy(true);
-
-    try {
-      await createMonthlyEntry({
-        year: summary.year,
-        month: summary.month,
-        kind,
-        name: name.trim(),
-        amount: parsed,
-        due_day: dueDay ? Number(dueDay) : null,
-        category: null,
-        sort_order: 0,
-        active: true,
-      });
-      setName("");
-      setAmount("");
-      setDueDay("");
-      await onChanged();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Card
-      className={`overflow-hidden ${
-        isCurrent ? "ring-2 ring-slate-900" : isPast && !expanded ? "opacity-60" : ""
-      }`}
-    >
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
-      >
-        <div>
-          <p className={`text-sm font-semibold ${isPast ? "text-slate-500" : "text-slate-900"}`}>
-            {MONTH_NAMES[summary.month - 1]}
-            {isCurrent ? (
-              <span className="ml-2 rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                atual
-              </span>
-            ) : null}
-            {summary.beforeStart ? (
-              <span className="ml-2 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
-                antes do início
-              </span>
-            ) : null}
-          </p>
-          <p className="text-xs text-slate-500">
-            {summary.hasData
-              ? `Pagamentos ${formatBRL(summary.despesas)} · Saldo ${formatBRL(summary.saldoFinal)}`
-              : "Sem lançamentos"}
-          </p>
-        </div>
-        <span
-          className={`text-sm font-semibold ${
-            summary.lucro >= 0 ? "text-emerald-600" : "text-rose-600"
-          }`}
-        >
-          {formatBRL(summary.lucro)}
-        </span>
-      </button>
-
-      {expanded ? (
-        <div className="border-t border-slate-100 px-4 py-3">
-          <div className="grid grid-cols-2 gap-2">
-            <Stat label="Saldo inicial" value={formatBRL(summary.saldoInicial)} />
-            <Stat label="Saldo final" value={formatBRL(summary.saldoFinal)} />
-            <Stat label="Entradas" value={formatBRL(summary.receitas)} tone="positive" />
-            <Stat label="Pagamentos" value={formatBRL(summary.despesas)} tone="negative" />
-          </div>
-
-          <div className="mt-4 flex flex-col gap-3">
-            {receitas.length > 0 ? (
-              <EntryGroup label="Entradas" entries={receitas} onChanged={onChanged} />
-            ) : null}
-            {despesas.length > 0 ? (
-              <EntryGroup label="Pagamentos" entries={despesas} onChanged={onChanged} />
-            ) : null}
-            {summary.entries.length === 0 ? (
-              <EmptyState message="Nenhum lançamento neste mês." />
-            ) : null}
-          </div>
-
-          <div className="mt-4 rounded-xl border border-dashed border-slate-200 p-3">
-            <p className="mb-2 text-xs font-medium text-slate-500">Novo lançamento</p>
-            <div className="grid grid-cols-2 gap-2">
-              <Select value={kind} onChange={(event) => setKind(event.target.value as EntryKind)}>
-                <option value="despesa">Despesa</option>
-                <option value="receita">Receita</option>
-              </Select>
-              <TextInput
-                placeholder="Dia (opcional)"
-                inputMode="numeric"
-                value={dueDay}
-                onChange={(event) => setDueDay(event.target.value.replace(/\D/g, "").slice(0, 2))}
-              />
-              <TextInput
-                placeholder="Nome"
-                className="col-span-2"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-              <TextInput
-                placeholder="Valor"
-                inputMode="decimal"
-                value={amount}
-                onChange={(event) => setAmount(event.target.value)}
-              />
-              <Button onClick={handleAdd} disabled={busy}>
-                <IconPlus width={16} height={16} />
-                Adicionar
-              </Button>
-            </div>
-          </div>
-
-          <div className="mt-3 flex justify-end">
-            <a
-              href={buildWhatsAppLink(whatsappNumber, buildMonthMessage(summary))}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700"
-            >
-              <IconWhatsApp width={16} height={16} />
-              Enviar no WhatsApp
-            </a>
-          </div>
-        </div>
-      ) : null}
-    </Card>
-  );
-}
-
-function EntryGroup({
-  label,
-  entries,
-  onChanged,
-}: {
-  label: string;
-  entries: MonthlyEntry[];
-  onChanged: () => void | Promise<void>;
-}) {
-  return (
-    <div>
-      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
-      <div className="flex flex-col divide-y divide-slate-100">
-        {entries.map((entry) => (
-          <EntryRow key={entry.id} entry={entry} onChanged={onChanged} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function EntryRow({ entry, onChanged }: { entry: MonthlyEntry; onChanged: () => void | Promise<void> }) {
-  const [value, setValue] = useState(String(entry.amount));
-  const [saving, setSaving] = useState(false);
-  const ativo = entry.active !== false;
-
-  async function commit() {
-    const parsed = parseAmount(value);
-
-    if (parsed === Number(entry.amount)) {
-      return;
-    }
-
-    setSaving(true);
-
-    try {
-      await updateMonthlyEntry(entry.id, { amount: parsed });
-      await onChanged();
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleDelete() {
-    await deleteMonthlyEntry(entry.id);
-    await onChanged();
-  }
-
-  async function handleToggle() {
-    await updateMonthlyEntry(entry.id, { active: !entry.active });
-    await onChanged();
-  }
-
-  return (
-    <div className={`flex items-center gap-2 py-2 ${ativo ? "" : "opacity-60"}`}>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <p
-            className={`truncate text-sm ${
-              ativo ? "text-slate-800" : "text-slate-400 line-through"
+          <span
+            className={`rounded-lg px-2 py-0.5 text-xs font-medium ${
+              dayUp ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"
             }`}
           >
-            {entry.name}
+            {signed(portfolio.dayChange)} ({dayUp ? "+" : ""}
+            {portfolio.dayChangePct.toFixed(2)}%)
+          </span>
+        </div>
+        <p className="mt-1 text-3xl font-semibold tracking-tight">
+          {formatBRL(portfolio.totalValue)}
+        </p>
+        <div className="mt-4 grid grid-cols-3 gap-3 border-t border-white/10 pt-3">
+          <div>
+            <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
+              Rentabilidade
+            </p>
+            <p
+              className={`mt-0.5 text-sm font-semibold ${
+                portfolio.totalProfit >= 0 ? "text-emerald-400" : "text-rose-400"
+              }`}
+            >
+              {signed(portfolio.totalProfit)}
+            </p>
+            <p className="text-[11px] text-slate-400">
+              {portfolio.totalProfitPct >= 0 ? "+" : ""}
+              {portfolio.totalProfitPct.toFixed(2)}%
+            </p>
+          </div>
+          <div>
+            <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Melhor</p>
+            <p className="mt-0.5 truncate text-sm font-semibold text-emerald-400">
+              {portfolio.best?.investment.name ?? "—"}
+            </p>
+            <p className="text-[11px] text-slate-400">
+              {portfolio.best ? `+${portfolio.best.profitPct.toFixed(1)}%` : "—"}
+            </p>
+          </div>
+          <div>
+            <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Pior</p>
+            <p className="mt-0.5 truncate text-sm font-semibold text-rose-400">
+              {portfolio.worst?.investment.name ?? "—"}
+            </p>
+            <p className="text-[11px] text-slate-400">
+              {portfolio.worst ? `${portfolio.worst.profitPct.toFixed(1)}%` : "—"}
+            </p>
+          </div>
+        </div>
+      </Card>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <SectionCard title="Fluxo do mês" href="/mensal" icon={IconCalendar}>
+          <p className="text-2xl font-semibold tracking-tight text-slate-900">
+            {formatBRL(capitalAtual)}
           </p>
-          {ativo ? null : (
-            <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
-              inativo
-            </span>
+          <p className="text-xs text-slate-500">Capital até hoje</p>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <Stat label="Entradas" value={formatBRL(mesAtual?.receitas ?? 0)} tone="positive" />
+            <Stat label="Pagamentos" value={formatBRL(mesAtual?.despesas ?? 0)} tone="negative" />
+            <Stat
+              label="Resultado"
+              value={formatBRL(resultadoMes)}
+              tone={resultadoMes >= 0 ? "positive" : "negative"}
+            />
+          </div>
+        </SectionCard>
+
+        <SectionCard title="Gastos do mês" href="/gastos" icon={IconWallet}>
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="text-2xl font-semibold tracking-tight text-slate-900">
+              {formatBRL(gastos.total)}
+            </p>
+            {gastos.deltaPct !== null ? (
+              <span
+                className={`text-xs font-medium ${
+                  gastos.deltaPct >= 0 ? "text-rose-600" : "text-emerald-600"
+                }`}
+              >
+                {gastos.deltaPct >= 0 ? "+" : ""}
+                {gastos.deltaPct.toFixed(0)}% vs mês passado
+              </span>
+            ) : null}
+          </div>
+          <p className="text-xs text-slate-500">Média {formatBRL(gastos.mediaDia)}/dia</p>
+          {gastos.topCategory ? (
+            <div className="mt-3 rounded-xl bg-slate-50 px-3 py-2">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                Maior categoria
+              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="truncate text-sm text-slate-800">{gastos.topCategory.name}</p>
+                <p className="text-sm font-semibold text-slate-900">
+                  {formatBRL(gastos.topCategory.value)}
+                </p>
+              </div>
+            </div>
+          ) : null}
+        </SectionCard>
+
+        <SectionCard title="Gastos fixos" href="/fixos" icon={IconRepeat}>
+          <p className="text-2xl font-semibold tracking-tight text-slate-900">
+            {formatBRL(fixos.total)}
+            <span className="text-sm font-normal text-slate-400">/mês</span>
+          </p>
+          {fixos.proxima ? (
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  Próximo vencimento
+                </p>
+                <p className="truncate text-sm text-slate-800">{fixos.proxima.name}</p>
+              </div>
+              <div className="shrink-0 text-right">
+                <p className="text-sm font-semibold text-slate-900">
+                  dia {formatDay(fixos.proxima.due_day)}
+                </p>
+                <p className="text-xs text-slate-500">
+                  {fixos.proxima.variable ? "variável" : formatBRL(Number(fixos.proxima.amount))}
+                </p>
+              </div>
+            </div>
+          ) : null}
+        </SectionCard>
+
+        <SectionCard title="Últimas movimentações" href="/investimentos" icon={IconBriefcase}>
+          {recentes.length === 0 ? (
+            <p className="py-4 text-center text-sm text-slate-400">Nenhuma movimentação.</p>
+          ) : (
+            <div className="flex flex-col divide-y divide-slate-100">
+              {recentes.map((movement) => (
+                <div key={movement.id} className="flex items-center gap-3 py-2">
+                  <span
+                    className={`shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-medium ${
+                      MOVEMENT_TONES[movement.kind] ?? "bg-slate-100 text-slate-500"
+                    }`}
+                  >
+                    {movement.kind}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm text-slate-800">
+                      {movement.asset_name || movement.area}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {formatDateShort(movement.occurred_on)}
+                    </p>
+                  </div>
+                  <p className="shrink-0 text-sm font-semibold text-slate-900">
+                    {formatBRL(Number(movement.amount))}
+                  </p>
+                </div>
+              ))}
+            </div>
           )}
-        </div>
-        {entry.due_day ? (
-          <span className="text-[11px] text-slate-400">dia {formatDay(entry.due_day)}</span>
-        ) : null}
-      </div>
-      <input
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.currentTarget.blur();
-          }
-        }}
-        inputMode="decimal"
-        disabled={saving}
-        className={`w-24 rounded-lg border border-transparent bg-slate-50 px-2 py-1 text-right text-sm outline-none focus:border-slate-300 focus:bg-white ${
-          ativo ? "text-slate-900" : "text-slate-400"
-        }`}
-      />
-      <button
-        type="button"
-        onClick={handleToggle}
-        title={ativo ? "Desativar (não soma)" : "Reativar"}
-        className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-100 hover:text-slate-500"
-      >
-        {ativo ? <IconEyeOff width={16} height={16} /> : <IconEye width={16} height={16} />}
-      </button>
-      <button
-        type="button"
-        onClick={handleDelete}
-        className="rounded-lg p-1.5 text-slate-300 transition hover:bg-rose-50 hover:text-rose-500"
-      >
-        <IconTrash width={16} height={16} />
-      </button>
-    </div>
-  );
-}
-
-function CapitalConfigModal({
-  entradas,
-  capital,
-  capitalLabel,
-  onSaveEntradas,
-  onSaveCapital,
-  onClose,
-}: {
-  entradas: number;
-  capital: number;
-  capitalLabel: string;
-  onSaveEntradas: (next: number) => void | Promise<void>;
-  onSaveCapital: (next: number) => void | Promise<void>;
-  onClose: () => void;
-}) {
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-4 sm:items-center"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-4 shadow-xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-900">Capital e entradas</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            title="Fechar"
-            className="-m-1 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
-          >
-            <IconX width={16} height={16} />
-          </button>
-        </div>
-        <div className="mt-3 flex flex-col gap-2">
-          <InlineSetting label="Entradas por mês" value={entradas} onSave={onSaveEntradas} />
-          <InlineSetting label={capitalLabel} value={capital} onSave={onSaveCapital} />
-        </div>
+        </SectionCard>
       </div>
     </div>
   );
 }
 
-function InlineSetting({
-  label,
-  value,
-  onSave,
+function SectionCard({
+  title,
+  href,
+  icon: Icon,
+  children,
 }: {
-  label: string;
-  value: number;
-  onSave: (next: number) => void | Promise<void>;
+  title: string;
+  href: string;
+  icon: typeof IconWallet;
+  children: ReactNode;
 }) {
-  const [text, setText] = useState(String(value));
-  const [saving, setSaving] = useState(false);
-
-  async function commit() {
-    const parsed = parseAmount(text);
-
-    if (parsed === Number(value)) {
-      return;
-    }
-
-    setSaving(true);
-
-    try {
-      await onSave(parsed);
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
-    <div className="flex items-center justify-between gap-2">
-      <span className="text-xs text-slate-500">{label}</span>
-      <input
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.currentTarget.blur();
-          }
-        }}
-        inputMode="decimal"
-        disabled={saving}
-        className="w-28 rounded-lg border border-transparent bg-slate-50 px-2 py-1 text-right text-sm font-medium text-slate-900 outline-none focus:border-slate-300 focus:bg-white"
-      />
-    </div>
+    <Card className="p-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Icon width={15} height={15} className="text-slate-400" />
+          <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">{title}</p>
+        </div>
+        <Link
+          href={href}
+          className="text-xs font-medium text-slate-400 transition hover:text-slate-700"
+        >
+          Ver
+        </Link>
+      </div>
+      <div className="mt-2">{children}</div>
+    </Card>
   );
 }
